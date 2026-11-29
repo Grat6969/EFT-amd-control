@@ -472,6 +472,23 @@ def check_key_loot(rep: Report, mode: str, maps: list, dump: str = "") -> None:
             DUMP.append(f"  {e['score']:4} {names.get(kid, kid)[:44]:44} doors {e['doors']} | {boxes} | {loose}")
 
 
+def dump_quests(tasks: list, maps: list, wanted: str) -> None:
+    """Print quests whose name holds one of ``wanted`` (comma-separated):
+    where tarkov.dev says each objective is, to check the app's map hints."""
+    names = {m.get("id"): m.get("name") for m in maps}
+    parts = [w.strip().lower() for w in wanted.split(",") if w.strip()]
+    for t in tasks:
+        if not any(p in (t.get("name") or "").lower() for p in parts):
+            continue
+        DUMP.append(f"== quest: {t.get('name')} (map: {(t.get('map') or {}).get('name')}) ==")
+        for o in t.get("objectives") or []:
+            where = sorted({names.get(m.get("id"), m.get("id")) for m in o.get("maps") or []})
+            zones = sorted({names.get((z.get("map") or {}).get("id"), "?") for z in o.get("zones") or []})
+            spots = sorted({names.get((p.get("map") or {}).get("id"), "?") for p in o.get("possibleLocations") or []})
+            DUMP.append(f"  [{o.get('type')}] {o.get('description')!r} maps={where} zones={zones} spots={spots}"
+                        f" zoneNames={o.get('zoneNames')} optional={o.get('optional')}")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--save", type=Path, help="keep downloaded files here")
@@ -481,6 +498,7 @@ def main(argv=None) -> int:
     parser.add_argument("--only-quest-maps", action="store_true", help="only the quest map check, PvP")
     parser.add_argument("--dump-maps", default="", help="comma-separated maps to dump (default: all)")
     parser.add_argument("--dump-keys", default="", help="comma-separated maps whose key loot to print (PvP)")
+    parser.add_argument("--dump-quests", default="", help="comma-separated quest names (or parts) to print, PvP")
     args = parser.parse_args(argv)
     DUMP_MAPS.update(m for m in args.dump_maps.split(",") if m)
     args.map_images = None
@@ -493,6 +511,7 @@ def main(argv=None) -> int:
         out = {"maps": staticapi.maps(client), "tasks": staticapi.tasks(client)}
         check_quest_maps(rep, "regular", out, args.map_images, dump=args.dump_quest_maps)
         check_key_loot(rep, "regular", out["maps"], args.dump_keys)
+        dump_quests(out["tasks"], out["maps"], args.dump_quests)
         return finish(rep)
     try:
         status = staticapi.status(TarkovClient())
