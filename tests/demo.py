@@ -362,6 +362,10 @@ quest(24, "Long Road", "Ref", 25, [13], faction="USEC", objectives=[give("Rooste
 quest(25, "Network Provider - Part 1", "Ref", 30, [12], lk=True, objectives=[give("WiFi Cam", 3), give("Intelligence", 2)])
 quest(26, "Lab Rat", "Mechanic", 20, [12], kappa=False, objectives=[
     {**basic("Locate the server room in The Lab", "the-lab"), "zones": [zone("Lab server room", "the-lab")]}], map_="the-lab")
+# On two maps, with no map of its own (tarkov.dev's "any location"), like Thirsty - Delivery.
+quest(27, "Two-Map Delivery", "Skier", 1, kappa=False, objectives=[
+    basic("Locate the specified stash spot on Woods", "woods"), basic("Locate the specified stash spot on Customs", "customs"),
+    basic("Stash the first package", "woods", "plantItem"), basic("Stash the second package", "customs", "plantItem")])
 
 STATIONS = []
 

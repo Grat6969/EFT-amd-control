@@ -43,6 +43,40 @@ export function objectiveMapIds(o) {
   return [...ids];
 }
 
+// The maps a quest's objectives are on, in objective order: {maps: [{id,
+// name, normalizedName, count}], anywhere}. tarkov.dev often gives a quest
+// that spans maps no map of its own ("any location"), so this goes by the
+// objectives. A map's variant (Night Factory, Ground Zero 21+) folds into the
+// map it's a version of. ``anywhere``: an objective in raid on any map.
+export function taskMaps(task) {
+  const index = mapIndex();
+  const found = new Map();
+  let anywhere = false;
+  const add = (id, ref) => {
+    const m = index.get(id) || ref || {};
+    const e = found.get(id) || { id, name: m.name || ref?.name || "", normalizedName: m.normalizedName || ref?.normalizedName || "", count: 0 };
+    e.count += 1;
+    found.set(id, e);
+  };
+  for (const o of objs(task.objectives)) {
+    const ids = objectiveMapIds(o);
+    if (!ids.length && isInRaid(o)) anywhere = true;
+    for (const id of ids) add(id, objs(o.maps).find((m) => m.id === id));
+  }
+  if (task.map?.id && !found.has(task.map.id)) add(task.map.id, task.map);
+  const all = [...found.values()].filter((m) => m.name);
+  const maps = all.filter((m) => !all.some((o) => o !== m && o.name.length < m.name.length && m.name.includes(o.name)));
+  for (const m of maps) for (const v of all) if (v !== m && !maps.includes(v) && v.name.includes(m.name)) m.count = Math.max(m.count, v.count);
+  return { maps, anywhere };
+}
+
+// "Woods + Customs", "Customs", "Any map" or "" for a quest.
+export function taskMapText(task) {
+  const { maps, anywhere } = taskMaps(task);
+  if (maps.length) return maps.map((m) => m.name).join(" + ") + (anywhere ? " + any map" : "");
+  return anywhere ? "Any map" : "";
+}
+
 // Maps a quest involves (its own map and its objectives' maps).
 export function taskMapIds(task) {
   const ids = new Set(task.map?.id ? [task.map.id] : []);

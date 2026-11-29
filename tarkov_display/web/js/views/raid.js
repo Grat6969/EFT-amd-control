@@ -1,6 +1,6 @@
 import { traderAvatar } from "../components.js";
 import { badge, button, card, empty, errorBox, h, icon, loading, local, mount, stat, toast } from "../lib.js";
-import { isInRaid, kitList, objectiveDone, objectiveView, objs, onMap, raidKit } from "../questinfo.js";
+import { isInRaid, kitList, objectiveDone, objectiveView, objs, onMap, raidKit, taskMaps, taskMapText } from "../questinfo.js";
 import { dataset, on, prerequisites, questContext, questState, setProgress, store } from "../store.js";
 
 const ALL = "all";
@@ -107,8 +107,9 @@ function questCard(t, mapId, ctx, tasks) {
     h("header.card-head",
       traderAvatar(t.trader, 30),
       h("div.grow",
-        h("h3", t.name, t.kappaRequired ? badge("Kappa", "accent") : null, locked ? badge("Locked", "muted", "Earlier quests or level needed") : null),
-        h("div.muted.small", [t.trader?.name, t.map?.name, `${doneCount}/${required} objectives ticked`].filter(Boolean).join(" · "))),
+        h("h3", t.name, t.kappaRequired ? badge("Kappa", "accent") : null, locked ? badge("Locked", "muted", "Earlier quests or level needed") : null,
+          taskMaps(t).maps.length > 1 ? badge(`${taskMaps(t).maps.length} maps`, "warn", `Objectives on ${taskMapText(t)}`) : null),
+        h("div.muted.small", [t.trader?.name, taskMapText(t), `${doneCount}/${required} objectives ticked`].filter(Boolean).join(" · "))),
       h("div.card-actions",
         button("Done", finish, { kind: "good small", iconName: "check", title: "Quest finished (also finishes the quests before it)" }),
         button("", () => setProgress({ op: "pin", ids: [t.id], pinned: false }), { kind: "ghost small", iconName: "x", title: "Unpin" }))),

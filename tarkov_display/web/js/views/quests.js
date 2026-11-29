@@ -1,6 +1,6 @@
 import { itemChip, traderAvatar } from "../components.js";
 import { badge, button, empty, errorBox, ext, fmt, h, icon, loading, local, mount, searchInput, segmented, select, stat, toast, toggle } from "../lib.js";
-import { failView, neededKeysView, objectiveView, objs, taskMapIds } from "../questinfo.js";
+import { failView, neededKeysView, objectiveView, objs, taskMapIds, taskMaps, taskMapText } from "../questinfo.js";
 import { dataset, on, prerequisites, questBlocks, questContext, questState, setProgress, store } from "../store.js";
 
 const state = {
@@ -59,7 +59,7 @@ export default {
         if (state.pinned && !(store.progress.pinned || []).includes(t.id)) return false;
         if (state.q) {
           const q = state.q.toLowerCase();
-          const hay = [t.name, t.trader?.name, t.map?.name, ...objs(t.objectives).map((o) => o.description)].join(" ").toLowerCase();
+          const hay = [t.name, t.trader?.name, taskMapText(t), ...objs(t.objectives).map((o) => o.description)].join(" ").toLowerCase();
           if (!q.split(/\s+/).every((w) => hay.includes(w))) return false;
         }
         return true;
@@ -118,6 +118,7 @@ export default {
 
 function questCard(t, ctx) {
   const s = questState(t, ctx);
+  const where = taskMaps(t);
   const blocks = s === "locked" ? questBlocks(t, ctx).map((b) => (/^(Failed|Gone)|not unlocked$/.test(b) ? b : `Needs ${b}`)) : [];
   const el = h("article.quest." + s + (open.has(t.id) ? ".open" : ""));
   const toggleOpen = () => {
@@ -141,12 +142,13 @@ function questCard(t, ctx) {
           t.kappaRequired ? badge("Kappa", "accent") : null,
           t.lightkeeperRequired ? badge("Lightkeeper", "info") : null,
           t.factionName && t.factionName !== "Any" ? badge(t.factionName, "muted") : null,
+          where.maps.length > 1 ? badge(`${where.maps.length} maps`, "warn", `Objectives on ${taskMapText(t)}`) : null,
           !done && ctx.failed.has(t.id) ? badge("Failed: restart it", "bad", "The game's logs say you failed this quest") : null,
           !done && !ctx.failed.has(t.id) && ctx.accepted.has(t.id) ? badge("Accepted", "good", "The game's logs say you've taken this quest") : null),
         h("div.q-meta",
           h("span", t.trader?.name || ""),
           t.minPlayerLevel ? h("span", `Level ${t.minPlayerLevel}+`) : null,
-          t.map ? h("span", t.map.name) : null,
+          taskMapText(t) ? h("span" + (where.maps.length > 1 ? ".q-maps" : ""), taskMapText(t)) : null,
           t.experience ? h("span", `${fmt.num(t.experience)} XP`) : null,
           s === "locked" && blocks.length ? h("span.q-block", blocks.join(", ")) : null)),
       h("span.state-pill." + s, s === "available" ? "Available" : s === "done" ? "Done" : "Locked"),
@@ -180,6 +182,7 @@ function details(t, ctx) {
   return h("div.q-cols",
     h("div",
       h("div.section-title", "Objectives"),
+      mapsSummary(t),
       h("ul.obj-list", objectives),
       neededKeysView(t),
       failView(t),
@@ -201,4 +204,16 @@ function details(t, ctx) {
         h("div.obj-items", rw.craftUnlock.flatMap((c) => (c.rewardItems || []).map((r) => itemChip(r.item, r.count, { compact: true, title: `${c.station?.name} ${c.level}` }))))) : null,
       (rw.traderUnlock || []).length ? h("div.chips", { style: { marginTop: "8px" } }, rw.traderUnlock.map((tr) => badge(`Unlocks ${tr.name}`, "good"))) : null,
       t.wikiLink ? h("div", { style: { marginTop: "12px" } }, ext(t.wikiLink, "Open on the wiki")) : null));
+}
+
+// A quest on more than one map: which maps, how many objectives on each,
+// and a link to plan a raid there.
+function mapsSummary(t) {
+  const { maps, anywhere } = taskMaps(t);
+  if (maps.length < 2) return null;
+  return h("div.q-maps-summary",
+    icon("maps", 15), h("span", `On ${maps.length} maps:`),
+    maps.map((m) => h("a.tag", { href: m.normalizedName ? `#/raid/${m.normalizedName}` : "#/raid", title: `Raid plan for ${m.name}` },
+      m.name, h("span.muted", ` · ${m.count} objective${m.count > 1 ? "s" : ""}`))),
+    anywhere ? h("span.muted.small", "and some on any map") : null);
 }
