@@ -17,8 +17,9 @@ without Windows.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
-from typing import Iterable, List, Set, Tuple
+from typing import Iterable, List, Optional, Set, Tuple
 
 from .screen import blank_area
 
@@ -226,3 +227,59 @@ def overlaps(a: Box, b: Box) -> bool:
         return False
     smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
     return w * h * 2 > smaller
+
+
+# -- the tooltip already showing ------------------------------------------------------
+#
+# Ctrl+Alt+P is usually pressed with the tooltip already up, so there's no
+# appearing to watch. But it looks like nothing else near the mouse: a solid
+# black box with a thin light grey border. Found, only what's inside it is
+# read, so the item's own corner label, which can sit right against the
+# tooltip's edge on the same line, can't be run into the name by OCR
+# ("Wilsto" + "Wilston cigarettes" read as just "cigarettes").
+
+BORDER_MIN = 55   # the border's green level (0-255): about 80 in game; the stash around it about 30
+INSIDE_MAX = 20   # ... and the box inside it: about 0
+_BORDER = bytes((49 if v >= BORDER_MIN else 48) for v in range(256))  # to b"1" / b"0"
+
+
+def find_box(bgra: bytes, w: int, h: int, origin: Tuple[int, int], scale: int, cursor: Tuple[int, int],
+             k: float = 1.0) -> Optional[Box]:
+    """The tooltip box (left, top, right, bottom on screen) in a capture
+    whose top-left is at screen ``origin``, enlarged ``scale`` times: the
+    nearest to the mouse within REACH, or None. A tooltip is two long light
+    lines, its top and bottom border, the same width, with black between."""
+    k = max(0.5, k)
+    s = max(1, scale)
+    stride = w * 4
+    min_w = max(8, int(MIN_W * 1.5 * k * s))
+    slack = 3 * s
+    lines = {}
+    pattern = re.compile(b"1{%d,}" % min_w)
+    for y in range(h):
+        greens = bgra[y * stride + 1:(y + 1) * stride:4].translate(_BORDER)
+        runs = [(m.start(), m.end()) for m in pattern.finditer(greens)]
+        if runs:
+            lines[y] = runs
+    found: List[Tuple[float, Box]] = []
+    ox, oy = origin
+    for y, runs in lines.items():
+        for x0, x1 in runs:
+            inside_y = y + 2 * s
+            if inside_y >= h or x1 - x0 <= 4 * s:
+                continue
+            inside = bgra[inside_y * stride + 1:(inside_y + 1) * stride:4][x0 + 2 * s:x1 - 2 * s]
+            if not inside or sum(inside) / len(inside) > INSIDE_MAX:
+                continue
+            bottom = None
+            for y2 in range(y + int(MIN_H * k * s), min(h, y + int(MAX_H * k * s) + 1)):
+                if any(abs(a0 - x0) <= slack and abs(a1 - x1) <= slack for a0, a1 in lines.get(y2, ())):
+                    bottom = y2
+                    break
+            if bottom is None:
+                continue
+            box = (ox + x0 // s, oy + y // s, ox + (x1 + s - 1) // s, oy + bottom // s + 1)
+            d = _distance(cursor, box)
+            if d <= REACH * k:
+                found.append((d, box))
+    return min(found)[1] if found else None

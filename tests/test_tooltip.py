@@ -193,3 +193,29 @@ def test_reading_the_tooltip_box():
 def test_random_bytes_never_crash():
     a, b = os.urandom(W * H * 4), os.urandom(W * H * 4)
     assert find_tooltips(a, b, b, AREA) == SCREEN_CHANGED
+
+
+# -- finding the tooltip already on screen (Ctrl+Alt+P) --------------------------------
+
+def tooltip_on(img, box, border=80, inside=0):
+    """``img`` with a game tooltip drawn at screen ``box``: light border, black inside."""
+    out = draw(img, box, shade=border)
+    x0, y0, x1, y1 = box
+    return draw(out, (x0 + 1, y0 + 1, x1 - 1, y1 - 1), shade=inside)
+
+
+def test_find_box_spots_a_tooltip_already_showing():
+    from tarkov_display.tooltip import find_box
+    box = (512, 455, 720, 490)
+    img = tooltip_on(stash(), box)
+    assert find_box(img, W, H, (AREA.x, AREA.y), 1, AREA.cursor) == box
+
+
+def test_find_box_ignores_the_stash_and_far_boxes():
+    from tarkov_display.tooltip import find_box
+    assert find_box(stash(), W, H, (AREA.x, AREA.y), 1, AREA.cursor) is None
+    # A plain grey panel (no black inside) isn't a tooltip.
+    assert find_box(draw(stash(), (512, 455, 720, 490), shade=80), W, H, (AREA.x, AREA.y), 1, AREA.cursor) is None
+    # Nor is one well away from the mouse.
+    far = tooltip_on(stash(), (800, 540, 1010, 575))
+    assert find_box(far, W, H, (AREA.x, AREA.y), 1, AREA.cursor) is None

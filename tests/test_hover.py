@@ -672,3 +672,48 @@ def test_hover_settings_and_status(webapp):
     assert body(call(s, "/api/state"))["hover"] == {"enabled": True, "status": "unavailable on this PC"}
     body(call(s, "/api/display", "POST", {"op": "scan", "settings": {"hover": False}}))
     assert body(call(s, "/api/state"))["hover"] == {"enabled": False, "status": "off"}
+
+
+class TooltipScreen(FakeScreen):
+    """The game's tooltip already showing at TIP_BOX as it really looks: a
+    light grey border round a black box, on a grey stash."""
+
+    def grab(self, x, y, w, h, scale=1):
+        self.grabs.append((x, y, w, h, scale))
+        ow, oh = w * scale, h * scale
+        out = bytearray(b"\x1e" * (ow * oh * 4))
+        x0, y0, x1, y1 = TIP_BOX
+        for oy in range(oh):
+            sy = y + oy // scale
+            if not y0 <= sy < y1:
+                continue
+            for sx in range(max(x, x0), min(x + w, x1)):
+                edge = sy in (y0, y1 - 1) or sx in (x0, x1 - 1)
+                i = (oy * ow + (sx - x) * scale) * 4
+                out[i:i + 4 * scale] = (b"\x50" if edge else b"\x00") * (4 * scale)
+        return bytes(out), ow, oh
+
+
+def test_ctrl_alt_p_reads_a_tooltip_already_showing_on_its_own():
+    """Real scan: the item's corner label ("Wilsto...") sits against the
+    tooltip's left edge, and OCR of the whole area ran it into the name,
+    leaving only "cigarettes", which fits two items. Read alone, the box
+    gives the whole name."""
+    items = [SimpleNamespace(id="wil", name="Wilston cigarettes", short_name="Wilston", is_preset=False),
+             SimpleNamespace(id="str", name="Strike Cigarettes", short_name="Strike", is_preset=False)]
+    screen = TooltipScreen()
+    scanner = scanner_with(items=items, screen=screen)
+
+    class Ocr(FakeOcr):
+        def read(self, bgra, w, h):
+            from tarkov_display.ocr import OcrLine
+            x, y, gw, gh, scale = self.screen.grabs[-1]
+            if (x, y) == (TIP_BOX[0] - 6, TIP_BOX[1] - 6):   # just the tooltip
+                return [OcrLine.of_words([("Wilston cigarettes", (40, 30, 300, 50))])]
+            return [OcrLine.of_words([("cigarettes", ((TIP_BOX[0] + 60 - x) * scale, (TIP_BOX[1] + 8 - y) * scale,
+                                                      (TIP_BOX[0] + 130 - x) * scale, (TIP_BOX[1] + 18 - y) * scale))])]
+
+    scanner.ocr = Ocr(screen)
+    result = scanner.scan()
+    assert result.match.item.id == "wil" and result.match.full
+    assert result.why.startswith("tooltip box")

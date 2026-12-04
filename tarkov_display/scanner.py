@@ -25,7 +25,7 @@ from .prices import PriceDB
 from .profiles import ScanConfig
 from .reader import Decision, Reader, segments
 from .screen import ScreenSampler, to_bmp
-from .tooltip import SCREEN_CHANGED, Area, Box, blank_boxes, find_tooltips, keep_only, overlaps
+from .tooltip import SCREEN_CHANGED, Area, Box, blank_boxes, find_box, find_tooltips, keep_only, overlaps
 
 log = logging.getLogger(__name__)
 
@@ -116,10 +116,19 @@ class ItemScanner:
         except OSError as exc:
             return ScanResult(None, cursor=cursor, error=str(exc))
         bgra = blank_boxes(bgra, iw, ih, (x, y), mask, scale)
+        k = self._k()
+
+        # The tooltip already showing: read just that box, nothing around it.
+        box = find_box(bgra, iw, ih, (x, y), scale, cursor, k)
+        if box is not None:
+            inner = (box[0] + 1, box[1] + 1, box[2] - box[0] - 2, box[3] - box[1] - 2)
+            tip = self.read_tooltip(box, cursor, k, mask, keep=[inner], quiet=quiet)
+            if tip.match is not None and tip.match.full:
+                tip.why = "tooltip box: " + tip.why
+                return tip
 
         lines = self.ocr.read(bgra, iw, ih)
         segs = self.last_segments = segments(lines, (x, y), scale)  # (kept for the accuracy bench's diagnostics)
-        k = self._k()
         decision = self.reader().decide(segs, cursor, k, need_tooltip=strict)
         texts = [l.text for l in order_by_distance(lines, cx * scale, cy * scale)]
         if not strict and not _sure(decision):
@@ -214,7 +223,7 @@ class ItemScanner:
         return blank_boxes(bgra, w, h, (area.x, area.y), mask)
 
     def read_tooltip(self, box: Box, cursor: Tuple[int, int], k: float = 1.0, mask: Iterable[Mask] = (),
-                     keep: Iterable[Mask] = ()) -> ScanResult:
+                     keep: Iterable[Mask] = (), quiet: bool = True) -> ScanResult:
         """Read the item name from the tooltip at ``box`` (left, top, right,
         bottom on screen). ``keep``: if given, only these parts of the screen
         are read (the parts that changed when it appeared). Unless the name
@@ -246,7 +255,7 @@ class ItemScanner:
                 decision = reader.decide(segs + label_segs, cursor, k, tooltip_box=box)
                 texts += [f"label: {t}" for t in label_texts]
         result = ScanResult(_match(decision), texts, cursor, why=decision.why, hint=decision.hint)
-        return self._done(result, bgra, iw, ih, True, "tooltip")
+        return self._done(result, bgra, iw, ih, quiet, "tooltip")
 
     def _read_label(self, cursor, k: float, mask: List[Mask]):
         """OCR of where the item's own corner label can be (above and right of
