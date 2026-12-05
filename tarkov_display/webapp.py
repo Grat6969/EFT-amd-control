@@ -80,6 +80,7 @@ class WebApp:
         self.app.on_hover_leave = self._hover_leave
         self.app.on_hover_toggled = self._hover_toggled
         self.app.popup_rect = self._popup_rect
+        self.app.hide_popup = lambda: self.popup.hide_soon() if self.popup else None
         self._raid_refreshed = 0.0
         self.watch = self._make_watch(cfg.game_mode, self.app.prices, self.store)
         self._watched_prices = 0.0  # the price list the price watch last checked

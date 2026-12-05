@@ -33,10 +33,15 @@ def _font(size: int, bold: bool = False):
 
 def place_beside(cursor, size, bounds, gap: int = 30):
     """Top-left corner for the popup: beside the cursor (away from the game's
-    own tooltip), kept inside the monitor ``bounds`` = (left, top, right, bottom)."""
+    own tooltip), kept inside the monitor ``bounds`` = (left, top, right, bottom).
+    Above the cursor, or below it where there's no room above (the top row of
+    the stash): never pushed down over the cursor's own row, where the next
+    item's tooltip shows."""
     (x, y), (w, h), (left, top, right, bottom) = cursor, size, bounds
     px = x + gap if x + gap + w <= right else x - gap - w
     py = y - h - gap
+    if py < top:
+        py = y + gap
     px = max(left, min(px, right - w))
     py = max(top, min(py, bottom - h))
     return px, py

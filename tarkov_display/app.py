@@ -7,6 +7,7 @@ import logging
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -72,6 +73,7 @@ class App:
         self.on_hover_leave: Callable[[], None] = lambda: None
         self.on_hover_toggled: Callable[[bool], None] = lambda on: None
         self.popup_rect: Callable[[], Optional[tuple]] = lambda: None  # our popup, left out of captures
+        self.hide_popup: Callable[[], None] = lambda: None  # close it (from any thread)
         atexit.register(self.shutdown)
 
     def save(self) -> None:
@@ -138,6 +140,8 @@ class App:
         ``patient`` (Ctrl+Alt+P): wait a moment for the name tooltip if it isn't up yet."""
         from .scanner import ScanResult
 
+        if patient:
+            self._clear_popup()
         popup = self.popup_rect()
         mask = [popup] if popup else []
         try:
@@ -147,6 +151,18 @@ class App:
         except Exception as exc:
             (log.debug if quiet else log.warning)("Scan failed: %s", exc)
             return ScanResult(None, error=str(exc))
+
+    def _clear_popup(self, timeout: float = 0.4) -> None:
+        """Ctrl+Alt+P: close the last price popup before looking. It stays up
+        for a few seconds, and checking the next item along, it can sit right
+        where that item's tooltip shows, hiding it from the game and the check."""
+        if not self.popup_rect():
+            return
+        self.hide_popup()
+        end = time.monotonic() + timeout
+        while self.popup_rect() and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.06)  # for the screen to redraw what was under it
 
     def start(self) -> None:
         self.watcher.start()

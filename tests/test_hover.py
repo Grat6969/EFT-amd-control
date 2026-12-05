@@ -717,3 +717,17 @@ def test_ctrl_alt_p_reads_a_tooltip_already_showing_on_its_own():
     result = scanner.scan()
     assert result.match.item.id == "wil" and result.match.full
     assert result.why.startswith("tooltip box")
+
+
+def test_ctrl_alt_p_closes_the_last_popup_before_looking():
+    """The last price popup can sit where the next item's tooltip shows,
+    hiding it: Ctrl+Alt+P closes it first, and nothing is blanked out."""
+    from tarkov_display.app import App
+    app = object.__new__(App)
+    shown = {"rect": (1010, 380, 300, 200)}
+    app.popup_rect = lambda: shown["rect"]
+    app.hide_popup = lambda: shown.update(rect=None)
+    masks = []
+    app.use_scanner = lambda fn, wait: fn(SimpleNamespace(scan_waiting=lambda mask: masks.append(mask)))
+    app.scan_now(patient=True)
+    assert shown["rect"] is None and masks == [[]]
