@@ -433,11 +433,14 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
 
   // -- extracts, transits, locked doors, spawns, BTR stops and you (questmap.places) --
   const layerOn = local.get("map.layers", { extract: true, transit: true, lock: false, spawn: false, btr: false, you: true });
-  const LAYERS = [["extract", "Extracts", "exit"], ["transit", "Transits", "maps"], ["lock", "Locked doors", "key"],
-    ["spawn", "PMC spawns", "raid"], ["btr", "BTR stops", "signal"], ["you", "You", "pin"]];
+  if (layerOn.mine === undefined) layerOn.mine = true;  // doors your keys open: on unless you turned it off
+  const LAYERS = [["extract", "Extracts", "exit"], ["transit", "Transits", "maps"], ["mine", "My keys", "key"],
+    ["lock", "Locked doors", "key"], ["spawn", "PMC spawns", "raid"], ["btr", "BTR stops", "signal"], ["you", "You", "pin"]];
+  // A locked door whose key you've ticked on the Keys page is one of "My keys".
+  const kindOf = (p) => (p.kind === "lock" && p.keyId && (store.progress?.owned || {})[p.keyId] ? "mine" : p.kind);
   const layerBar = h("div.place-toggles");
   function drawLayerBar() {
-    const have = new Set(places.map((p) => p.kind));
+    const have = new Set(places.map(kindOf));
     if (you) have.add("you");
     mount(layerBar, LAYERS.filter(([k]) => have.has(k)).map(([k, label, ic]) =>
       h("button.btn.small.ghost" + (layerOn[k] ? ".on" : ""), { type: "button", title: `Show ${label.toLowerCase()} on the map`,
@@ -445,14 +448,15 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
       icon(ic, 14), h("span", label))));
   }
   function drawPlaces() {
-    const shown = places.filter((p) => layerOn[p.kind]);
+    const shown = places.filter((p) => layerOn[kindOf(p)]);
     const pins = shown.map((p) => {
+      const kind = kindOf(p);
       const tip = [p.name, p.kind === "extract" ? `${p.faction ? p.faction.toUpperCase() + " " : ""}extract${p.quest ? " (an open quest needs it)" : ""}` : null,
-        p.kind === "lock" ? `Key: ${p.name}${p.needsPower ? " (needs power)" : ""}` : null, p.conditions || null,
+        p.kind === "lock" ? `${kind === "mine" ? "Your key" : "Key"}: ${p.name}${p.needsPower ? " (needs power)" : ""}` : null, p.conditions || null,
         p.sides?.length ? `Spawn: ${p.sides.join(", ")}` : null, p.floor || null].filter(Boolean).join("\n");
-      return h("div.place-pin." + p.kind + (p.quest ? ".quest" : "") + (p.faction ? ".f-" + p.faction.toLowerCase() : ""),
+      return h("div.place-pin." + kind + (p.quest ? ".quest" : "") + (p.faction ? ".f-" + p.faction.toLowerCase() : ""),
         { dataset: { x: p.x, y: p.y }, title: tip },
-        h("span.pp-dot"), labels && p.kind !== "spawn" ? h("span.pp-label", p.name) : null);
+        h("span.pp-dot"), (labels || kind === "mine") && p.kind !== "spawn" ? h("span.pp-label", p.name) : null);
     });
     if (you && layerOn.you) {
       pins.push(h("div.place-pin.you", { dataset: { x: you.x, y: you.y },
@@ -759,6 +763,11 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
 
   const redraw = () => { if (!box.isConnected) live.delete(redraw); else drawPins(); };
   live.add(redraw);
+  // Ticking a key on the Keys page moves its doors into "My keys" right away.
+  const offKeys = on((kind) => {
+    if (!box.isConnected) offKeys();
+    else if (kind === "progress") { drawLayerBar(); drawPlaces(); }
+  });
   drawPins();
   return Object.assign(api_, {
     box, controls: h("div.map-marker-tools", addBtn, labelBtn), focus, layerBar,
@@ -843,7 +852,8 @@ function keys(m) {
     h("div.card-body", table({
     rows, sortKey: "price", sortDir: "desc",
     columns: [
-      { key: "key", label: "Key", sort: (l) => l.key.name, render: (l) => itemChip(l.key, null) },
+      { key: "key", label: "Key", sort: (l) => l.key.name,
+        render: (l) => (store.progress?.owned || {})[l.key.id] ? h("span", itemChip(l.key, null), " ", badge("You have it", "good")) : itemChip(l.key, null) },
       { key: "type", label: "Lock", sort: (l) => l.lockType, render: (l) => h("span", (l.lockType || "door").replace(/^\w/, (c) => c.toUpperCase()),
         l.needsPower ? [" ", badge("Needs power", "warn")] : null) },
       { key: "quest", label: "Quests", render: (l) => questKeys.has(l.key.id) ? badge("Needed: " + questKeys.get(l.key.id), "info") : h("span.muted", "–") },

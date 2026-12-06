@@ -700,6 +700,9 @@ body.popout #app { display: block; }
 .place-pin.extract.quest .pp-dot { outline: 3px solid #e36a5e; outline-offset: 1px; }
 .place-pin.transit .pp-dot { background: #66abd8; border-radius: 50%; }
 .place-pin.lock .pp-dot { background: #e3aa52; width: 10px; height: 10px; }
+.place-pin.mine { z-index: 2; }
+.place-pin.mine .pp-dot { background: #ffd23f; width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 3px rgba(255,210,63,.35), 0 1px 3px rgba(0,0,0,.6); }
+.place-pin.mine .pp-label { color: #ffe27a; font-weight: 600; }
 .place-pin.spawn .pp-dot { background: rgba(255,255,255,.75); width: 9px; height: 9px; border-radius: 50%; }
 .place-pin.btr .pp-dot { background: #9c88d6; }
 .place-pin.you .pp-dot { background: #ff4d6a; border-radius: 50%; width: 16px; height: 16px; animation: you-pulse 1.6s ease-out infinite; }
