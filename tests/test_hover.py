@@ -731,3 +731,39 @@ def test_ctrl_alt_p_closes_the_last_popup_before_looking():
     app.use_scanner = lambda fn, wait: fn(SimpleNamespace(scan_waiting=lambda mask: masks.append(mask)))
     app.scan_now(patient=True)
     assert shown["rect"] is None and masks == [[]]
+
+
+def fir_scanner(area_texts):
+    """The mouse on the found-in-raid tick: the tooltip says so, not the name."""
+    items = [SimpleNamespace(id="merin", name="Merin car trunk key", short_name="Merin", is_preset=False),
+             SimpleNamespace(id="mbt", name="MBT Integrated Navigation System", short_name="MBT", is_preset=False)]
+    screen = TooltipScreen()
+    scanner = scanner_with(items=items, screen=screen)
+
+    class Ocr(FakeOcr):
+        def read(self, bgra, w, h):
+            from tarkov_display.ocr import OcrLine
+            x, y, gw, gh, scale = self.screen.grabs[-1]
+            if (x, y) == (TIP_BOX[0] - 6, TIP_BOX[1] - 6):
+                return [OcrLine.of_words([("Item found in raid", (40, 30, 300, 50))])]
+            # The grab this image is of (the whole area is grabbed before the tooltip box).
+            x, y, gw, gh, scale = next(g for g in reversed(self.screen.grabs) if (g[2] * g[4], g[3] * g[4]) == (w, h))
+            return [OcrLine.of_words([(t, ((x0 - x) * scale, (y0 - y) * scale, (x1 - x) * scale, (y1 - y) * scale))])
+                    for t, (x0, y0, x1, y1) in area_texts]
+
+    scanner.ocr = Ocr(screen)
+    return scanner
+
+
+def test_the_found_in_raid_tooltip_falls_back_to_a_cut_off_label():
+    # "Merin", its end under the tooltip's left edge, read as "Meri".
+    result = fir_scanner([("Meri", (TIP_BOX[0] - 30, TIP_BOX[1] + 4, TIP_BOX[0] - 1, TIP_BOX[1] + 14))]).scan()
+    assert result.match.item.id == "merin" and not result.match.full
+
+
+def test_the_found_in_raid_tooltip_with_no_label_says_where_to_point():
+    result = fir_scanner([]).scan()
+    assert result.match is None and "found-in-raid" in result.hint
+    # Text nowhere near the tooltip's edge isn't taken for a cut-off label.
+    far = fir_scanner([("Meri", (TIP_BOX[0] - 120, TIP_BOX[1] + 4, TIP_BOX[0] - 90, TIP_BOX[1] + 14))]).scan()
+    assert far.match is None

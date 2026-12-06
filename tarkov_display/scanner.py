@@ -23,7 +23,7 @@ from .matching import FULL_NAME_SCORE, MIN_SCORE, ItemMatcher, Match, candidate_
 from .ocr import create_ocr, order_by_distance
 from .prices import PriceDB
 from .profiles import ScanConfig
-from .reader import Decision, Reader, segments
+from .reader import Decision, Reader, canon, segments
 from .screen import ScreenSampler, to_bmp
 from .tooltip import SCREEN_CHANGED, Area, Box, blank_boxes, find_box, find_tooltips, keep_only, overlaps
 
@@ -37,6 +37,11 @@ LABEL_AREA = (70, 210, 340, 6)  # where the item's own label can be: left of, ab
 WAIT_FOR_TOOLTIP = 1.2  # seconds Ctrl+Alt+P waits for the name tooltip when it isn't up yet
 WAIT_STEP = 0.08
 SURE = 0.92         # a tooltip read this good, with no close rival, needs no label to back it up
+# Tooltips the game shows for a mark on the item, not its name: on the
+# found-in-raid tick in the item's bottom right corner.
+STATUS_TOOLTIPS = ("item found in raid",)
+STATUS_HINT = "That's the found-in-raid mark's tooltip, not the item's name: point at the item's picture and try again."
+CUT_LABEL_GAP = 8   # a label ending this close (1080p pixels) to the tooltip's left edge was cut off by it
 _saves = itertools.count()
 
 
@@ -120,12 +125,17 @@ class ItemScanner:
 
         # The tooltip already showing: read just that box, nothing around it.
         box = find_box(bgra, iw, ih, (x, y), scale, cursor, k)
+        status = False
         if box is not None:
             inner = (box[0] + 1, box[1] + 1, box[2] - box[0] - 2, box[3] - box[1] - 2)
-            tip = self.read_tooltip(box, cursor, k, mask, keep=[inner], quiet=quiet)
+            tip = self.read_tooltip(box, cursor, k, mask, keep=[inner], quiet=True)
             if tip.match is not None and tip.match.full:
                 tip.why = "tooltip box: " + tip.why
+                if not quiet:
+                    log.info("Scan: %r -> %s (%.0f%%; %s)", tip.match.text, tip.match.item.name,
+                             tip.match.score * 100, tip.why)
                 return tip
+            status = is_status_tooltip(tip.lines)
 
         lines = self.ocr.read(bgra, iw, ih)
         segs = self.last_segments = segments(lines, (x, y), scale)  # (kept for the accuracy bench's diagnostics)
@@ -140,6 +150,16 @@ class ItemScanner:
                 decision = self.reader().decide(segs + label_segs, cursor, k)
                 texts += [f"label: {t}" for t in label_texts]
         result = ScanResult(_match(decision), texts, cursor, why=decision.why, hint=decision.hint)
+        if status and result.match is None:
+            # The tooltip is the found-in-raid mark's: the item's own label is
+            # all there is, and the tooltip can cover the end of it ("Meri" for Merin).
+            cut = self._cut_label(segs, box, k)
+            if cut:
+                result.match, result.why = cut, f"found-in-raid tooltip; label {cut.text!r} cut off by it"
+            else:
+                result.why += "; the tooltip is the found-in-raid mark's"
+                result.hint = STATUS_HINT
+            return self._done(result, bgra, iw, ih, quiet, "hover" if strict else "scan")
         if result.match is None and not strict:
             result.guess = self.guess(texts, decision)
             if settle:
@@ -257,6 +277,23 @@ class ItemScanner:
         result = ScanResult(_match(decision), texts, cursor, why=decision.why, hint=decision.hint)
         return self._done(result, bgra, iw, ih, quiet, "tooltip")
 
+    def _cut_label(self, segs, box: Box, k: float) -> Optional[Match]:
+        """The item's own label where the tooltip covers its end: text that
+        stops right at the tooltip's left edge, level with it, read as the
+        start of a short name. Only when just one item's short name starts
+        that way."""
+        index = self.reader().index
+        for seg in segs:
+            q = canon(seg.text)
+            mid = (seg.box[1] + seg.box[3]) / 2
+            if len(q) < 3 or not box[1] - 4 * k <= mid <= box[3] or abs(box[0] - seg.box[2]) > CUT_LABEL_GAP * k:
+                continue
+            found = {item.id: item for key, items in index.short.items()
+                     if len(key) > len(q) and key.startswith(q) for item in items}
+            if len(found) == 1:
+                return Match(next(iter(found.values())), 0.85, seg.text)
+        return None
+
     def _read_label(self, cursor, k: float, mask: List[Mask]):
         """OCR of where the item's own corner label can be (above and right of
         the mouse): (segments, texts), or None."""
@@ -292,6 +329,13 @@ class ItemScanner:
         found = f"{result.match.item.name} ({result.match.score:.0%})" if result.match else "no match"
         stem.with_suffix(".txt").write_text("\n".join(result.lines) + f"\n\n-> {found}\n{result.why}\n", encoding="utf-8")
         return stem.with_suffix(".bmp")
+
+
+def is_status_tooltip(lines: List[str]) -> bool:
+    """Did the tooltip read say something like "Item found in raid"?"""
+    from .reader import similarity
+    read = [canon(t) for t in lines if not t.startswith("label: ")]
+    return any(similarity(r, canon(s)) >= 0.8 for r in read for s in STATUS_TOOLTIPS)
 
 
 def _match(d: Decision) -> Optional[Match]:
