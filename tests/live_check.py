@@ -472,7 +472,7 @@ def check_key_loot(rep: Report, mode: str, maps: list, dump: str = "") -> None:
             DUMP.append(f"  {e['score']:4} {names.get(kid, kid)[:44]:44} doors {e['doors']} | {boxes} | {loose}")
 
 
-def dump_quests(tasks: list, maps: list, wanted: str, images: Optional[dict] = None) -> None:
+def dump_quests(tasks: list, maps: list, wanted: str, images: Optional[dict] = None, raw: Optional[dict] = None) -> None:
     """Print quests whose name holds one of ``wanted`` (comma-separated):
     where tarkov.dev says each objective is, to check the app's map hints,
     and which of its spots the Maps page can draw (placed, and inside the
@@ -501,6 +501,9 @@ def dump_quests(tasks: list, maps: list, wanted: str, images: Optional[dict] = N
             marks = collections.Counter(drawable((z.get("map") or {}).get("id"), z.get("position")) for z in o.get("zones") or [])
             marks += collections.Counter(drawable((l.get("map") or {}).get("id"), p) for l in o.get("possibleLocations") or []
                                          for p in l.get("positions") or [])
+            ro = next((r for r in ((raw or {}).get(t.get("id")) or {}).get("objectives") or [] if isinstance(r, dict) and r.get("id") == o.get("id")), None)
+            if ro is not None:
+                DUMP.append(f"      tarkov.dev's file: keys {sorted(ro)}, zones {json.dumps(ro.get('zones'))[:300]}")
             DUMP.append(f"      markers: {dict(marks) or 'none (no zones or item spots)'}"
                         f"; other keys: {sorted(k for k in o if k not in ('id', 'type', 'description', 'optional', 'maps', 'zones', 'possibleLocations'))}")
 
@@ -527,7 +530,7 @@ def main(argv=None) -> int:
         out = {"maps": staticapi.maps(client), "tasks": staticapi.tasks(client)}
         check_quest_maps(rep, "regular", out, args.map_images, dump=args.dump_quest_maps)
         check_key_loot(rep, "regular", out["maps"], args.dump_keys)
-        dump_quests(out["tasks"], out["maps"], args.dump_quests, args.map_images)
+        dump_quests(out["tasks"], out["maps"], args.dump_quests, args.map_images, staticapi.Source(client).task_index)
         return finish(rep)
     try:
         status = staticapi.status(TarkovClient())
