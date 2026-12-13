@@ -472,10 +472,21 @@ def check_key_loot(rep: Report, mode: str, maps: list, dump: str = "") -> None:
             DUMP.append(f"  {e['score']:4} {names.get(kid, kid)[:44]:44} doors {e['doors']} | {boxes} | {loose}")
 
 
-def dump_quests(tasks: list, maps: list, wanted: str) -> None:
+def dump_quests(tasks: list, maps: list, wanted: str, images: Optional[dict] = None) -> None:
     """Print quests whose name holds one of ``wanted`` (comma-separated):
-    where tarkov.dev says each objective is, to check the app's map hints."""
+    where tarkov.dev says each objective is, to check the app's map hints,
+    and which of its spots the Maps page can draw (placed, and inside the
+    map picture's area)."""
     names = {m.get("id"): m.get("name") for m in maps}
+    norms = {m.get("id"): m.get("normalizedName") for m in maps}
+
+    def drawable(map_id, pos) -> str:
+        entry = questmap.entry_for(images, norms.get(map_id) or "") if images else None
+        if not isinstance(pos, dict) or "x" not in pos:
+            return "unplaced"
+        if not entry:
+            return "no-picture"
+        return "ok" if questmap.in_bounds(entry, pos["x"], pos["z"]) else "outside"
     parts = [w.strip().lower() for w in wanted.split(",") if w.strip()]
     for t in tasks:
         if not any(p in (t.get("name") or "").lower() for p in parts):
@@ -487,6 +498,11 @@ def dump_quests(tasks: list, maps: list, wanted: str) -> None:
             spots = sorted({names.get((p.get("map") or {}).get("id"), "?") for p in o.get("possibleLocations") or []})
             DUMP.append(f"  [{o.get('type')}] {o.get('description')!r} maps={where} zones={zones} spots={spots}"
                         f" zoneNames={o.get('zoneNames')} optional={o.get('optional')}")
+            marks = collections.Counter(drawable((z.get("map") or {}).get("id"), z.get("position")) for z in o.get("zones") or [])
+            marks += collections.Counter(drawable((l.get("map") or {}).get("id"), p) for l in o.get("possibleLocations") or []
+                                         for p in l.get("positions") or [])
+            DUMP.append(f"      markers: {dict(marks) or 'none (no zones or item spots)'}"
+                        f"; other keys: {sorted(k for k in o if k not in ('id', 'type', 'description', 'optional', 'maps', 'zones', 'possibleLocations'))}")
 
 
 def main(argv=None) -> int:
@@ -511,7 +527,7 @@ def main(argv=None) -> int:
         out = {"maps": staticapi.maps(client), "tasks": staticapi.tasks(client)}
         check_quest_maps(rep, "regular", out, args.map_images, dump=args.dump_quest_maps)
         check_key_loot(rep, "regular", out["maps"], args.dump_keys)
-        dump_quests(out["tasks"], out["maps"], args.dump_quests)
+        dump_quests(out["tasks"], out["maps"], args.dump_quests, args.map_images)
         return finish(rep)
     try:
         status = staticapi.status(TarkovClient())
