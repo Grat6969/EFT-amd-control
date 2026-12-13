@@ -284,3 +284,20 @@ def test_places_and_you():
     assert ex["quest"] is True and 0 <= ex["x"] <= 1 and 0 <= ex["y"] <= 1
     assert out["you"]["x"] == ex["x"] and out["you"]["y"] == ex["y"] and out["you"]["time"] == 5
     assert build(maps, [], images, "customs", Fake(), position={"x": 99999, "z": 99999})["you"] is None
+
+
+def test_quests_without_spots_are_listed():
+    from tarkov_display.questmap import unplaced_quests
+
+    tasks = [
+        {"id": "ease", "name": "Ease the Move", "trader": {"name": "Ref"}, "objectives": [
+            {"id": "m1", "type": "mark", "description": "Mark the first stash on Lighthouse", "maps": [{"id": "lh"}], "zones": []},
+            {"id": "m2", "type": "mark", "description": "Mark the grotto stash", "maps": [{"id": "lh"}], "zones": []},
+            {"id": "g", "type": "giveItem", "description": "Hand over", "maps": [{"id": "lh"}]}]},
+        {"id": "placed", "name": "Placed", "objectives": [{"id": "v", "type": "visit", "maps": [{"id": "lh"}]}]},
+        {"id": "kill", "name": "Kill", "objectives": [{"id": "k", "type": "shoot", "maps": [{"id": "lh"}]}]},
+        {"id": "else", "name": "Elsewhere", "objectives": [{"id": "e", "type": "mark", "maps": [{"id": "woods"}]}]},
+    ]
+    out = unplaced_quests(tasks, "lh", placed={"v"})
+    assert [q["name"] for q in out] == ["Ease the Move"]  # placed ones, kill-anywhere and other maps left out
+    assert [o["id"] for o in out[0]["objectives"]] == ["m1", "m2"] and out[0]["trader"] == "Ref"

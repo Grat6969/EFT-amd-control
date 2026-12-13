@@ -458,6 +458,35 @@ def places(game_map: dict, entry: dict, picture: Picture, wanted_exits: Iterable
     return out
 
 
+# Objectives done at one spot (the rest, like "kill 15 Scavs on Woods", are done anywhere on the map).
+PLACED_TYPES = {"visit", "mark", "plantItem", "plantQuestItem", "findQuestItem"}
+
+
+def unplaced_quests(tasks: Optional[Iterable[dict]], map_id: str, placed: Iterable[str]) -> List[dict]:
+    """Quests with objectives on this map that tarkov.dev gives no spot for
+    (no zone or item position on it): the map can't show them, so the page
+    lists them instead of leaving them out without a word. ``placed``: the
+    ids of objectives that do have a marker."""
+    placed = set(placed)
+    out = []
+    for task in tasks or []:
+        if not isinstance(task, dict) or not task.get("id"):
+            continue
+        missing = []
+        for o in task.get("objectives") or []:
+            if not isinstance(o, dict) or not o.get("id") or o["id"] in placed:
+                continue
+            on_map = any((m.get("id") if isinstance(m, dict) else m) == map_id for m in o.get("maps") or [])
+            if on_map and o.get("type") in PLACED_TYPES:
+                missing.append({"id": o["id"], "text": o.get("description") or "", "type": o.get("type"),
+                                "optional": bool(o.get("optional"))})
+        if missing:
+            trader = task.get("trader") if isinstance(task.get("trader"), dict) else {}
+            out.append({"id": task["id"], "name": task.get("name") or "", "trader": trader.get("name"), "objectives": missing})
+    out.sort(key=lambda q: q["name"].lower())
+    return out
+
+
 def build(maps: Optional[list], tasks: Optional[list], mapimages: Optional[dict], normalized_name: str,
           drawings: Optional[Drawings], wanted_exits: Iterable[str] = (), position: Optional[dict] = None) -> dict:
     """Everything the map page needs to draw quest markers on one map."""
@@ -466,7 +495,7 @@ def build(maps: Optional[list], tasks: Optional[list], mapimages: Optional[dict]
         raise KeyError(f"no map called {normalized_name}")
     entry = entry_for(mapimages, normalized_name)
     out = {"map": {k: game_map.get(k) for k in ("id", "name", "normalizedName")}, "picture": None, "quests": [], "outside": 0,
-           "places": [], "you": None}
+           "places": [], "you": None, "unplaced": []}
     if not entry:
         return out
     picture_info = {"key": entry["key"], "author": entry.get("author"), "authorLink": entry.get("authorLink")}
@@ -491,6 +520,8 @@ def build(maps: Optional[list], tasks: Optional[list], mapimages: Optional[dict]
     out.pop("error", None)
     out["picture"] = picture_info
     out["quests"], out["outside"] = quest_markers(tasks, game_map.get("id"), entry, picture)
+    placed = {oid for q in out["quests"] for mk in q["markers"] for oid in mk["objectives"]}
+    out["unplaced"] = unplaced_quests(tasks, game_map.get("id"), placed)
     out["places"] = places(game_map, entry, picture, wanted_exits)
     # Where you took your last screenshot (only if it was on this map).
     pos = _xyz(position) if position else None

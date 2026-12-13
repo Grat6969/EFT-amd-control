@@ -78,6 +78,29 @@ function visibleQuests(data, filter) {
   return out;
 }
 
+// Quests with objectives on this map that tarkov.dev gives no spot for,
+// filtered like the markers, with only the objectives still to do.
+function visibleUnplaced(data, filter) {
+  if (!data?.unplaced?.length || filter === "off") return [];
+  const tasks = peek("tasks") || [];
+  const ctx = questContext(tasks);
+  const objectives = new Map();
+  for (const t of tasks) for (const o of t.objectives || []) if (o?.id) objectives.set(o.id, o);
+  const pinned = new Set(store.progress?.pinned || []);
+  const out = [];
+  for (const q of data.unplaced) {
+    const task = ctx.byId.get(q.id);
+    const state = task ? questState(task, ctx) : "available";
+    if (filter === "raid" && (!pinned.has(q.id) || state === "done")) continue;
+    if (filter === "available" && state !== "available") continue;
+    if ((filter === "open" || filter === "raid") && (state === "done" || state === "other")) continue;
+    const left = state === "done" ? q.objectives
+      : q.objectives.filter((o) => !objectives.has(o.id) || !objectiveDone(objectives.get(o.id)));
+    if (left.length) out.push({ ...q, objectives: left, state, wiki: task?.wikiLink });
+  }
+  return out;
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export default {
@@ -347,11 +370,26 @@ function drawQuestPanel(panel, m, data, list, filter, view, choose) {
       button("", () => setProgress({ op: "pin", ids: [q.id], pinned: !q.pinned }).catch((e) => toast(e.message, { kind: "bad" })),
         { kind: "ghost small" + (q.pinned ? " on" : ""), iconName: "pin", title: q.pinned ? "Unpin from your raid plan" : "Pin to your raid plan" }))))
       : h("div.muted.small", emptyText),
+    unplacedList(m, visibleUnplaced(data, filter)),
     h("div.muted.small.quest-foot",
       "Circles are quest objectives (the shaded outline is the area that counts), diamonds are places a quest item can be. ",
       "Spots on other floors are marked with the floor. ",
       data.outside ? `${plural(data.outside, "spot")} outside tarkov.dev's map area ${data.outside === 1 ? "isn't" : "aren't"} shown. ` : "",
       "Positions from ", ext(`https://tarkov.dev/map/${m.normalizedName}`, "tarkov.dev"), "."));
+}
+
+function unplacedList(m, list) {
+  if (!list.length) return null;
+  return h("details.unplaced",
+    h("summary", h("span", `Not on the map: ${plural(list.length, "quest")} without spots from tarkov.dev`)),
+    h("div.muted.small", `These quests have objectives on ${m.name}, but tarkov.dev hasn't placed them yet, so no map built on its data `
+      + "(this one or tarkov.dev's own) can show them. The wiki usually has pictures of the spots; right-click the map to mark one yourself."),
+    h("div.list", list.map((q) => h("div.list-row.unplaced-row",
+      h("div.grow",
+        h("div", h("a", { href: `#/quests?q=${encodeURIComponent(q.name)}` }, q.name),
+          q.state === "locked" ? h("span.muted", " (locked)") : null, q.trader ? h("span.muted.small", ` · ${q.trader}`) : null),
+        h("ul.unplaced-objs", q.objectives.map((o) => h("li.small", o.text, o.optional ? h("span.muted", " (optional)") : null)))),
+      q.wiki ? ext(q.wiki, "Wiki", "small") : null))));
 }
 
 const markersOn = (image) => store.markers?.[image.key] || [];

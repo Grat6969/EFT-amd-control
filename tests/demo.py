@@ -366,6 +366,10 @@ quest(26, "Lab Rat", "Mechanic", 20, [12], kappa=False, objectives=[
 quest(27, "Two-Map Delivery", "Skier", 1, kappa=False, objectives=[
     basic("Locate the specified stash spot on Woods", "woods"), basic("Locate the specified stash spot on Customs", "customs"),
     basic("Stash the first package", "woods", "plantItem"), basic("Stash the second package", "customs", "plantItem")])
+# Spots tarkov.dev hasn't placed yet (no zones), like Ease the Move on Lighthouse.
+quest(28, "Unplaced Stashes", "Ref", 1, kappa=False, objectives=[
+    basic("Locate and mark the first stash with an MS2000 Marker on Customs", "customs", "mark"),
+    basic("Locate and mark the second stash with an MS2000 Marker on Customs", "customs", "mark")])
 
 STATIONS = []
 

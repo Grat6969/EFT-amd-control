@@ -740,3 +740,9 @@ body.popout #app { display: block; }
 .q-meta .q-maps { color: var(--warn); }
 .q-maps-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 10px; font-size: 12.5px; color: var(--text-2); }
 .q-maps-summary .tag { text-decoration: none; }
+
+/* quests the map can't place */
+.unplaced { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.unplaced summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin-bottom: 6px; }
+.unplaced-objs { margin: 4px 0 0 16px; padding: 0; color: var(--text-2); }
+.unplaced-row { align-items: flex-start; }
