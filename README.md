@@ -231,6 +231,41 @@ story, keys, hideout, raids, prices and Lightkeeper checklist straight from what
 has saved on this PC, read-only, even with the RaidReady window closed. Under the hood it
 runs `python -m tarkov_display mcp`.
 
+### Sync for Claude (GitHub)
+
+Ask Claude about your next raid from any Claude chat, on your phone too, without exporting
+a file, without Claude running on your PC and without a Claude API key. **Settings → Sync
+for Claude (GitHub)** writes your state to a **private** GitHub repository of your own
+after each raid, each finished quest and each loadout screenshot:
+
+- `raidready.md`: the same file as the Ask Claude export, with your usual kit added.
+- `kit-history.json`: every snapshot of the kit on your PMC (see below).
+- `loadouts/`: your loadout screenshots, with `loadouts/index.json` giving each one's time
+  and the map of the raid you took that kit into.
+
+In a Claude chat with GitHub connected, ask "read my raidready-sync repo, what should I run
+next?". Setup takes five minutes: make an empty private repository, make a fine-grained
+token for just that repository with **Contents: Read and write**, and paste both in (the
+steps are on the card). The token is stored encrypted for your Windows account, RaidReady
+won't sync to a public repository, each sync is one commit, and files that haven't changed
+aren't sent again.
+
+### Your usual kit and loadout screenshots
+
+Every time RaidReady reads your tarkov.dev profile (after raids, or when you press
+**Update via tarkov.dev**), it saves the kit on your PMC: each weapon with every
+attachment and the ammo loaded, plus armor (with plates), rig, helmet, headset and
+backpack. Each snapshot counts for the raids you played since the one before it, so the
+**usual kit** (main weapon, usual build, ammo, armor, typical kit value) reflects what you
+actually run. tarkov.dev only fetches a fresh profile when your page is opened on its
+site, so **Update via tarkov.dev** opens your page in your browser and reads the new copy
+30 seconds later.
+
+Press `Ctrl+Alt+L` on your gear screen (or while inspecting your gun) to save a picture of
+your loadout. It's kept as a JPEG in RaidReady's settings folder (the newest 200 by default;
+older ones are deleted here and on GitHub) and synced so Claude can look at it. Tarkov must
+be in Borderless mode; exclusive fullscreen captures as black.
+
 ### Where you are (screenshots)
 
 Off by default. When it's on and you press Tarkov's screenshot key in a raid, RaidReady
@@ -407,6 +442,7 @@ contrast emulated, no saturation). Everything else works on any PC.
 | `Ctrl+Alt+A` | Turn auto-boost off / on |
 | `Ctrl+Alt+P` | Price-check the item under the mouse |
 | `Ctrl+Alt+H` | Turn hover price check on / off |
+| `Ctrl+Alt+L` | Save a screenshot of your loadout (gear screen) |
 
 If another program already uses one of these, Windows gives it to that program; the
 **Display** page lists any that are taken.
@@ -451,6 +487,7 @@ What RaidReady does, and doesn't do:
 - **Auto-boost** (off by default): looks at 5 small patches of the screen a few times a
   second to tell when the scene is dark.
 - **Game log reader** (off by default): reads the text log files Tarkov writes, read-only.
+- **Loadout screenshot**: one picture of the game window, only when you press `Ctrl+Alt+L`.
 - **Keys from a screenshot**: only when you press the button, opens your newest Tarkov
   screenshot (or the picture you give it) and reads the key labels on your PC.
 - **Display settings**: go through your AMD driver and the Windows gamma ramp, the same
@@ -458,7 +495,8 @@ What RaidReady does, and doesn't do:
 - The app's window is served from your own PC (127.0.0.1) and only that window can use
   it: every request needs a random key created at start-up.
 - It only talks to tarkov.dev, GitHub (for updates and map/wipe data), the image hosts
-  used by tarkov.dev, and TarkovTracker if you add a token. No accounts, no ads, no
+  used by tarkov.dev, TarkovTracker if you add a token, and your own private GitHub
+  repository if you turn on Sync for Claude. No accounts, no ads, no
   tracking.
 
 Nobody but Battlestate Games can promise that a third-party tool won't get you banned, and

@@ -1,7 +1,7 @@
 // Game log reader and TarkovTracker: settings cards, event list, notifications.
 
-import { api, badge, button, ext, fmt, h, icon, mount, segmented, toast, toggle } from "./lib.js";
-import { emit, store } from "./store.js";
+import { api, badge, button, ext, fmt, h, icon, mount, segmented, toast, toggle, TOKEN } from "./lib.js";
+import { emit, on, store } from "./store.js";
 
 const MODE = { regular: "PvP", pve: "PvE", seasonal: "Seasonal" };
 
@@ -34,6 +34,10 @@ export function describeEvent(e) {
       return { icon: "download", kind: "good", text: "Imported from TarkovTracker", sub: importText(e) };
     case "tracker_error":
       return { icon: "alert", kind: "bad", text: "TarkovTracker update failed", sub: e.message };
+    case "loadout":
+      return { icon: "check", kind: "good", text: "Saved a loadout screenshot", sub: e.synced ? "sending to GitHub" : "on this PC" };
+    case "loadout_error":
+      return { icon: "alert", kind: "bad", text: "Loadout screenshot failed", sub: e.message };
     default:
       return { icon: "info", text: e.kind, sub: "" };
   }
@@ -252,7 +256,11 @@ export function profileCard() {
           st = await api("profile", { method: "POST", body: { enabled: v } }); draw();
           if (v) refresh();
         }),
-        button(busy ? "Getting it…" : "Get it now", refresh, { kind: "small", iconName: "refresh", disabled: busy || !st.accountId })),
+        button(busy ? "Getting it…" : "Get it now", refresh, { kind: "small", iconName: "refresh", disabled: busy || !st.accountId }),
+        button("Update via tarkov.dev", openPage, { kind: "ghost small", iconName: "external", disabled: busy || !st.accountId,
+          title: "Opens your page on tarkov.dev so it fetches a fresh profile, then reads it 30 seconds later" })),
+      h("div.muted.small", "tarkov.dev only fetches a new copy of your profile when your page is opened on its site. ",
+        "\"Update via tarkov.dev\" opens it in your browser, then reads the fresh copy 30 seconds later."),
       h("div.muted.small", st.accountId ? `Account id from the logs: ${st.accountId}` : "No account id found yet: turn on the game log reader and start Tarkov once."),
       st.error ? h("div.note.warn", { style: { marginTop: "8px" } }, icon("alert", 16), h("div", st.error)) : null,
       p ? h("div.kv-list", { style: { marginTop: "10px" } },
@@ -261,6 +269,13 @@ export function profileCard() {
         stat(p.pmc, "PMC"), stat(p.scav, "Scav"),
         p.skills?.length ? h("div.muted.small", p.skills.slice(0, 8).map((x) => `${x.name} ${x.level}`).join(" · ")) : null) : null);
   };
+  async function openPage() {
+    try {
+      await api("profile/page", { method: "POST", body: {} });
+      toast("Opened your tarkov.dev page. Let it load; RaidReady reads the fresh profile in 30 seconds.", { timeout: 10000 });
+      setTimeout(refresh, 30000);
+    } catch (e) { toast(e.message, { kind: "bad" }); }
+  }
   async function refresh() {
     busy = true; draw();
     try {
@@ -274,5 +289,84 @@ export function profileCard() {
   }
   api("profile").then((s) => { st = s; draw(); }).catch((e) => mount(box, h("div.muted", e.message)));
   draw();
+  return box;
+}
+
+// -- sync to a private GitHub repository, for Claude (cloudsync.py) -------------------------
+
+export function syncCard() {
+  const box = h("div");
+  let st = null, kit = null, busy = false;
+  const post = async (body) => {
+    try { st = await api("sync", { method: "POST", body }); draw(); return true; }
+    catch (e) { toast(e.message, { kind: "bad", timeout: 10000 }); return false; }
+  };
+  const draw = () => {
+    if (!st) { mount(box, h("div.muted", "Loading…")); return; }
+    const repo = h("input", { type: "text", placeholder: "your-name/raidready-sync", value: st.repo || "", spellcheck: "false", style: { width: "240px" } });
+    const token = h("input", { type: "password", placeholder: "github_pat_…", autocomplete: "off", spellcheck: "false", style: { width: "240px" } });
+    const keep = h("input", { type: "number", min: 10, max: 2000, value: st.keepShots, style: { width: "80px" },
+      onchange: (e) => post({ keepShots: Number(e.target.value) || 200 }) });
+    const last = st.last;
+    const ready = st.repo && st.token;
+    mount(box,
+      h("div.muted.small", { style: { marginBottom: "8px" } },
+        "Writes your progress, usual kit and loadout screenshots to a private GitHub repository of yours after raids and finished quests. ",
+        "In a Claude chat with GitHub connected, Claude reads it before answering, from your phone too. No Claude API key, and Claude doesn't need to be open on this PC."),
+      row("Repository", "A private repository just for this. Make an empty one on GitHub first.",
+        h("div", { style: { display: "flex", gap: "6px" } }, repo,
+          button("Save", () => post({ repo: repo.value }).then((ok) => ok && toast("Repository saved.", { kind: "good" })), { kind: "small" }))),
+      row("GitHub token", st.token ? h("span", "Saved: ", h("code", st.token), " (stored encrypted for your Windows account)") : "Not set",
+        h("div", { style: { display: "flex", gap: "6px" } }, token,
+          button("Save", () => post({ token: token.value }).then((ok) => ok && toast("Token saved.", { kind: "good" })), { kind: "small" }),
+          st.token ? button("Remove", () => post({ token: "" }), { kind: "ghost small" }) : null)),
+      row("Sync automatically", "After each raid, each finished quest, a new kit snapshot and each loadout screenshot.",
+        toggle("", st.enabled, (v) => post({ enabled: v }))),
+      row("Loadout screenshots to keep", `Ctrl+Alt+L on your gear screen saves one. Older ones are deleted here and on GitHub. ${st.shots} saved now.`, keep),
+      h("div.toolbar", { style: { marginTop: "8px" } },
+        button("Test", async () => {
+          try { const r = await api("sync/test", { method: "POST", body: {} }); toast(r.message, { kind: "good" }); }
+          catch (e) { toast(e.message, { kind: "bad", timeout: 12000 }); }
+        }, { kind: "ghost small", disabled: !ready }),
+        button(busy || st.running ? "Syncing…" : "Sync now", async () => {
+          busy = true; draw();
+          try { st = await api("sync/now", { method: "POST", body: {} }); toast(st.last?.message || "Synced.", { kind: "good" }); }
+          catch (e) { toast(e.message, { kind: "bad", timeout: 12000 }); st = await api("sync").catch(() => st); }
+          busy = false; draw();
+        }, { kind: "primary small", iconName: "upload", disabled: !ready || busy || st.running }),
+        st.url ? ext(st.url, "Open on GitHub", "small") : null),
+      last?.time ? h("div.small" + (last.ok ? ".up" : ".down"), { style: { marginTop: "6px" } },
+        `Last sync ${fmt.ago(last.time * 1000)}${last.reason ? ` (${last.reason})` : ""}: ${last.message}`) : null,
+      kit ? kitBox(kit) : null,
+      h("details", { style: { marginTop: "10px" } }, h("summary", "How to set it up (5 minutes)"),
+        h("ol.small",
+          h("li", "On GitHub, ", ext("https://github.com/new", "make a new repository"), ", e.g. raidready-sync. Set it to ", h("strong", "Private"), "."),
+          h("li", ext("https://github.com/settings/personal-access-tokens/new", "Make a fine-grained token"), ": Repository access → Only select repositories → that one. ",
+            "Permissions → Repository → Contents: ", h("strong", "Read and write"), ". Pick an expiry (up to a year), then generate and copy it."),
+          h("li", "Paste the repository name and the token above, press Test, then turn on Sync automatically."),
+          h("li", "In Claude, connect GitHub and ask away: \"read my raidready-sync repo, what should I run next?\""))));
+  };
+  function kitBox(k) {
+    const lines = (k.lines || []).filter((l) => l && !l.startsWith("## ") && !l.startsWith("- Loadout screenshots"));
+    const src = (s) => `/api/loadouts/${encodeURIComponent(s.file)}?token=${encodeURIComponent(TOKEN)}`;
+    const none = h("div.muted.small", { style: { marginTop: "10px" } }, "No kit history yet: it fills in as RaidReady reads your tarkov.dev profile after raids.");
+    return h("div", { style: { marginTop: "10px" } },
+      h("div.setting-title", "Your usual kit"),
+      lines.length ? null : none,
+      h("div.small", lines.map((l) => h("div", l.replace(/^_|_$/g, "").replace(/^\s{2,}- /, "\u00a0\u00a0\u00a0◦ ").replace(/^- /, "• ")))),
+      k.shots?.length ? h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" } },
+        k.shots.slice(-6).reverse().map((s) => h("a", { href: src(s), target: "_blank", title: `${s.file}${s.map ? " · " + s.map : ""}` },
+          h("img", { src: src(s), loading: "lazy", alt: s.file, style: { width: "120px", borderRadius: "4px" } })))) : null);
+  }
+  const load = async () => {
+    try { st = await api("sync"); } catch (e) { mount(box, h("div.muted", e.message)); return; }
+    kit = await api("kits").catch(() => null);
+    draw();
+  };
+  const off = on((kind, detail) => {
+    if (st && !box.isConnected) { off(); return; }  // the settings page was closed
+    if (kind === "sync" && detail) { st = detail; draw(); }
+  });
+  load();
   return box;
 }

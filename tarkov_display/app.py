@@ -74,6 +74,7 @@ class App:
         self.on_hover_toggled: Callable[[bool], None] = lambda on: None
         self.popup_rect: Callable[[], Optional[tuple]] = lambda: None  # our popup, left out of captures
         self.hide_popup: Callable[[], None] = lambda: None  # close it (from any thread)
+        self.on_loadout: Callable[[], None] = lambda: log.info("Ctrl+Alt+L: loadout screenshots need the app window")
         atexit.register(self.shutdown)
 
     def save(self) -> None:
@@ -108,6 +109,10 @@ class App:
         self.save()
         log.info("Hover price check %s", "on" if self.config.scan.hover else "off")
         self.on_hover_toggled(self.config.scan.hover)
+
+    def request_loadout(self) -> None:
+        """Ctrl+Alt+L: save a picture of your loadout (runs off the hotkey thread)."""
+        threading.Thread(target=lambda: self.on_loadout(), name="Loadout", daemon=True).start()
 
     def request_scan(self) -> None:
         """Price-check the item under the cursor (runs off the calling thread)."""
@@ -173,7 +178,7 @@ class App:
             from .hotkeys import Hotkeys
 
             self.hotkeys = Hotkeys(self.select_profile_index, self.toggle_pause, self.toggle_auto, self.request_scan,
-                                   on_toggle_hover=self.toggle_hover)
+                                   on_toggle_hover=self.toggle_hover, on_loadout=self.request_loadout)
             self.hotkeys.start()
         try:
             from .hover import GameFocus, HoverWatcher, ScannerEyes, win_pointer

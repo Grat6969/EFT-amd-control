@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import APP_NAME, __version__, advisor, gamelogs, playerprofile, story
+from . import APP_NAME, __version__, advisor, gamelogs, kits, playerprofile, story
 from .datasets import DataStore
 from .profiles import default_config_dir, load_config
 from .progress import Progress
@@ -66,7 +66,16 @@ class Snapshot:
         return advisor.build(progress=self.progress, tasks=self.data("tasks"), stations=self.data("hideout"),
                              maps=self.data("maps"), history=advisor.history_for(self.logs_folder()),
                              item_names=self.item_names(), game_mode=self.mode, app_version=__version__,
-                             traders=self.data("traders"), prices=prices, profile=self.profile())
+                             traders=self.data("traders"), prices=prices, profile=self.profile(),
+                             kit=self.kit_lines())
+
+    def kit_lines(self) -> List[str]:
+        try:
+            samples = kits.KitHistory(self.cfg_dir / f"kits_{self.mode}.json").snapshot()
+            shots = [e for e in kits.LoadoutShots(self.cfg_dir / "loadouts").snapshot() if e.get("mode") in (None, self.mode)]
+            return kits.export_lines(samples, shots)
+        except Exception:
+            return []
 
 
 def _section(text: str, *titles: str) -> str:

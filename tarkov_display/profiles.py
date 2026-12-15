@@ -7,7 +7,7 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 log = logging.getLogger(__name__)
 
@@ -169,6 +169,23 @@ class TrackerConfig:
         return _from_dict(cls, data)
 
 
+@dataclass
+class SyncConfig:
+    """Sync to a private GitHub repository for Claude (see cloudsync.py)."""
+
+    enabled: bool = False    # sync after raids, finished quests and loadout screenshots
+    repo: str = ""           # "owner/name"
+    token: str = ""          # protected (see secretstore)
+    keep_shots: int = 200    # loadout screenshots kept (older ones are deleted, here and on GitHub)
+    last: Dict[str, Any] = field(default_factory=dict)  # result of the last sync
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SyncConfig":
+        cfg = _from_dict(cls, data)
+        cfg.keep_shots = max(10, min(2000, int(cfg.keep_shots)))
+        return cfg
+
+
 def default_config_dir() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home() / ".config")
     return Path(base) / "TarkovDisplay"
@@ -195,6 +212,7 @@ class Config:
     logs: LogsConfig = field(default_factory=LogsConfig)
     tracker: TrackerConfig = field(default_factory=TrackerConfig)
     watch: WatchConfig = field(default_factory=WatchConfig)
+    sync: SyncConfig = field(default_factory=SyncConfig)
 
     @property
     def profile(self) -> Profile:
@@ -220,6 +238,7 @@ class Config:
             "logs": asdict(self.logs),
             "tracker": asdict(self.tracker),
             "watch": asdict(self.watch),
+            "sync": asdict(self.sync),
         }
 
     @classmethod
@@ -243,6 +262,8 @@ class Config:
             cfg.tracker = TrackerConfig.from_dict(data["tracker"])
         if isinstance(data.get("watch"), dict):
             cfg.watch = WatchConfig.from_dict(data["watch"])
+        if isinstance(data.get("sync"), dict):
+            cfg.sync = SyncConfig.from_dict(data["sync"])
         if data.get("game_mode") in ("regular", "pve"):
             cfg.game_mode = data["game_mode"]
         if cfg.active_profile not in cfg.profiles:

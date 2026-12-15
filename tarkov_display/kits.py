@@ -1,0 +1,327 @@
+"""Your usual kit, worked out over many raids.
+
+Two sources feed it:
+
+* **Profile snapshots.** Every time RaidReady reads your public profile from
+  tarkov.dev (after each raid, or when you press the button), the kit on your
+  PMC, attachments and all, is saved here. tarkov.dev only fetches a fresh
+  profile when someone opens your page on its site, so a new snapshot is
+  only kept when the profile actually changed. Each snapshot counts for the
+  raids you played since the one before it (from your raid count), so a kit
+  you ran for 30 raids weighs more than one you tried once.
+* **Loadout screenshots** (Ctrl+Alt+L): a picture of your gear screen, kept
+  as a JPEG with the time and, once you load in, the raid's map. RaidReady
+  doesn't read the pictures; Claude does, when you ask (see cloudsync.py).
+
+Everything stays in RaidReady's settings folder; the newest screenshots are
+kept and older ones deleted (Settings decides how many).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+from statistics import median
+from typing import Dict, Iterable, List, Optional
+
+from .playerprofile import SLOT_NAMES
+
+log = logging.getLogger(__name__)
+
+MAX_SAMPLES = 1000      # about 2 MB of history at most
+MAX_GAP_RAIDS = 300     # a jump bigger than this is a wipe or a new account, not raids played
+SHOT_RAID_WINDOW = 45 * 60  # a screenshot this long before loading in belongs to that raid
+SHOT_NAME = re.compile(r"^loadout_\d{4}-\d{2}-\d{2}_\d{6}(?:_\d+)?\.(?:jpg|png)$")
+
+
+def _atomic_write(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read(path: Path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def _signature(kit: dict) -> tuple:
+    ids = []
+    for group in ("weapons", "gear"):
+        for e in kit.get(group) or []:
+            ids.append(str(e.get("id")))
+            ids += sorted(str(p.get("id")) for p in e.get("parts") or [])
+            if e.get("ammo"):
+                ids.append(str(e["ammo"].get("id")))
+    return tuple(ids)
+
+
+def kit_value(kit: dict, prices: Optional[Dict[str, float]]) -> Optional[int]:
+    """Flea value of the weapons, attachments and gear (ammo left out)."""
+    if not prices:
+        return None
+    total, known = 0, 0
+    for group in ("weapons", "gear"):
+        for e in kit.get(group) or []:
+            for it in [e, *(e.get("parts") or [])]:
+                price = prices.get(it.get("id"))
+                if isinstance(price, (int, float)) and price > 0:
+                    total += price
+                    known += 1
+    return int(total) if known else None
+
+
+class KitHistory:
+    """Profile snapshots of your kit, one file per game mode."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.lock = threading.Lock()
+        data = _read(path, {})
+        samples = data.get("samples") if isinstance(data, dict) else None
+        self.samples: List[dict] = [s for s in samples or [] if isinstance(s, dict) and isinstance(s.get("loadout"), dict)]
+
+    def record(self, cached: Optional[dict], prices: Optional[Dict[str, float]] = None) -> bool:
+        """Keep the kit from a profile fetch (``ProfileStore.fetch``'s result)
+        if it's new. False when it isn't: the same profile again, or a PMC
+        with nothing on (after a death)."""
+        p = (cached or {}).get("profile") or {}
+        kit = p.get("loadout") or {}
+        if not kit.get("weapons") and not kit.get("gear"):
+            return False
+        raids = (p.get("pmc") or {}).get("raids")
+        sample = {
+            "time": (cached or {}).get("fetched") or time.time(),
+            "updated": p.get("updated"),
+            "raids": raids if isinstance(raids, int) else None,
+            "loadout": kit,
+            "value": kit_value(kit, prices),
+        }
+        with self.lock:
+            last = self.samples[-1] if self.samples else None
+            if last:
+                if sample["updated"] and last.get("updated") == sample["updated"]:
+                    return False
+                if (not sample["updated"] and _signature(last["loadout"]) == _signature(kit)
+                        and last.get("raids") == sample["raids"]):
+                    return False
+            self.samples.append(sample)
+            del self.samples[:-MAX_SAMPLES]
+            self._save()
+        return True
+
+    def _save(self) -> None:
+        _atomic_write(self.path, {"version": 1, "samples": self.samples})
+
+    def snapshot(self) -> List[dict]:
+        with self.lock:
+            return list(self.samples)
+
+
+def weights(samples: List[dict]) -> List[int]:
+    """How many raids each snapshot stands for: the raids played since the
+    snapshot before it (at least 1)."""
+    out, before = [], None
+    for s in samples:
+        raids = s.get("raids")
+        w = 1
+        if isinstance(raids, int) and isinstance(before, int) and 0 < raids - before <= MAX_GAP_RAIDS:
+            w = raids - before
+        out.append(w)
+        if isinstance(raids, int):
+            before = raids
+    return out
+
+
+def _share(counter: Counter, total: int, top: int = 3) -> List[dict]:
+    return [{"name": name, "share": round(n / total, 2)} for name, n in counter.most_common(top)] if total else []
+
+
+def average(samples: List[dict]) -> Optional[dict]:
+    """Your usual kit across the snapshots, weighted by raids."""
+    if not samples:
+        return None
+    ws = weights(samples)
+    total = sum(ws)
+    primary: Counter = Counter()
+    builds: Dict[str, Counter] = {}
+    ammo: Dict[str, Counter] = {}
+    slots: Dict[str, Counter] = {}
+    values: List[int] = []
+    for s, w in zip(samples, ws):
+        kit = s.get("loadout") or {}
+        main = next((x for x in kit.get("weapons") or [] if x.get("slot") == "FirstPrimaryWeapon"), None) \
+            or next(iter(kit.get("weapons") or []), None)
+        name = main.get("name") if main else "No primary weapon"
+        primary[name] += w
+        if main:
+            parts = tuple(str(p.get("name")) for p in main.get("parts") or [])
+            builds.setdefault(name, Counter())[parts] += w
+            if main.get("ammo"):
+                ammo.setdefault(name, Counter())[main["ammo"].get("name")] += w
+        worn = {g.get("slot"): g.get("name") for g in kit.get("gear") or []}
+        for slot in ("ArmorVest", "TacticalVest", "Headwear", "Earpiece", "Backpack"):
+            slots.setdefault(slot, Counter())[worn.get(slot) or "none"] += w
+        if isinstance(s.get("value"), (int, float)):
+            values.extend([int(s["value"])] * min(w, 50))
+    weapons = []
+    for name, n in primary.most_common(3):
+        build = builds.get(name)
+        parts, used = (build.most_common(1)[0] if build else ((), 0))
+        weapons.append({
+            "name": name, "share": round(n / total, 2),
+            "build": list(parts), "buildShare": round(used / n, 2) if n else 0,
+            "ammo": _share(ammo.get(name, Counter()), sum(ammo.get(name, Counter()).values()), 2),
+        })
+    return {
+        "snapshots": len(samples), "raids": total,
+        "first": samples[0].get("time"), "last": samples[-1].get("time"),
+        "weapons": weapons,
+        "gear": {slot: _share(c, total, 2) for slot, c in slots.items()},
+        "value": {"median": int(median(values)), "low": min(values), "high": max(values)} if values else None,
+    }
+
+
+def _rub(n) -> str:
+    return f"₽{n:,.0f}"
+
+
+def _date(t) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(t)) if isinstance(t, (int, float)) and t > 0 else "?"
+
+
+def export_lines(samples: List[dict], shots: Optional[List[dict]] = None) -> List[str]:
+    """The "My usual kit" section of the Ask Claude export and the sync."""
+    avg = average(samples)
+    shots = shots or []
+    if not avg and not shots:
+        return []
+    out = ["## My usual kit", ""]
+    if avg:
+        out.append(f"_From {avg['snapshots']} profile snapshot{'s' if avg['snapshots'] != 1 else ''} covering about "
+                   f"{avg['raids']} raid{'s' if avg['raids'] != 1 else ''} ({_date(avg['first'])} to {_date(avg['last'])}). "
+                   "A snapshot is the kit on my PMC when tarkov.dev last fetched my profile, so it's an estimate._")
+        out.append("")
+        for i, w in enumerate(avg["weapons"]):
+            head = "Main weapon" if i == 0 else "Also"
+            text = f"- {head}: {w['name']} ({round(w['share'] * 100)}% of raids)"
+            if w["ammo"]:
+                text += "; ammo " + ", ".join(f"{a['name']} ({round(a['share'] * 100)}%)" for a in w["ammo"])
+            out.append(text)
+            if w["build"]:
+                out.append(f"  - Usual build ({round(w['buildShare'] * 100)}% of the time): " + ", ".join(w["build"]))
+        for slot, top in avg["gear"].items():
+            if top:
+                out.append(f"- {SLOT_NAMES.get(slot, slot)}: " + ", ".join(f"{g['name']} ({round(g['share'] * 100)}%)" for g in top))
+        if avg["value"]:
+            v = avg["value"]
+            out.append(f"- Kit value (flea, without ammo): usually {_rub(v['median'])}, from {_rub(v['low'])} to {_rub(v['high'])}")
+    if shots:
+        newest = shots[-1]
+        where = f", before a raid on {newest['map']}" if newest.get("map") else ""
+        out.append(f"- Loadout screenshots: {len(shots)} (newest {time.strftime('%Y-%m-%d %H:%M', time.localtime(newest.get('time') or 0))}{where}). "
+                   "They're in the `loadouts/` folder next to this file; `loadouts/index.json` lists them with time and map.")
+    return out + [""]
+
+
+# -- loadout screenshots ------------------------------------------------------------------
+
+class LoadoutShots:
+    """The pictures saved with Ctrl+Alt+L and a small index of them."""
+
+    def __init__(self, folder: Path, keep: int = 200) -> None:
+        self.folder = folder
+        self.keep = keep
+        self.lock = threading.Lock()
+        self.index_path = folder / "index.json"
+        entries = _read(self.index_path, [])
+        self.entries: List[dict] = [e for e in entries if isinstance(e, dict) and SHOT_NAME.match(str(e.get("file", "")))
+                                    and (folder / e["file"]).is_file()]
+
+    def _save(self) -> None:
+        _atomic_write(self.index_path, self.entries)
+
+    def add(self, data: bytes, ext: str, mode: str, width: int = 0, height: int = 0, now: Optional[float] = None) -> dict:
+        now = now or time.time()
+        stamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime(now))
+        with self.lock:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            name, n = f"loadout_{stamp}.{ext}", 1
+            while (self.folder / name).exists():
+                name, n = f"loadout_{stamp}_{n}.{ext}", n + 1
+            tmp = self.folder / (name + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, self.folder / name)
+            entry = {"file": name, "time": now, "mode": mode, "map": None, "raidId": None,
+                     "width": width, "height": height, "bytes": len(data)}
+            self.entries.append(entry)
+            self._prune()
+            self._save()
+            return dict(entry)
+
+    def _prune(self) -> None:
+        extra = len(self.entries) - max(1, self.keep)
+        for e in self.entries[:max(0, extra)]:
+            try:
+                (self.folder / e["file"]).unlink()
+            except OSError:
+                pass
+        if extra > 0:
+            del self.entries[:extra]
+
+    def set_keep(self, keep: int) -> None:
+        with self.lock:
+            self.keep = keep
+            self._prune()
+            self._save()
+
+    def attach_raid(self, map_name: Optional[str], raid_id: Optional[str], mode: Optional[str], now: Optional[float] = None) -> int:
+        """You loaded into a raid: screenshots taken shortly before (and not
+        yet tied to a raid) were of the kit you took in."""
+        now = now or time.time()
+        changed = 0
+        with self.lock:
+            for e in reversed(self.entries):
+                if now - (e.get("time") or 0) > SHOT_RAID_WINDOW:
+                    break
+                if e.get("map") or (mode and e.get("mode") not in (None, mode)):
+                    continue
+                e["map"], e["raidId"] = map_name, raid_id
+                changed += 1
+            if changed:
+                self._save()
+        return changed
+
+    def mark_synced(self, names: Iterable[str]) -> None:
+        names = set(names)
+        if not names:
+            return
+        with self.lock:
+            for e in self.entries:
+                if e["file"] in names:
+                    e["synced"] = True
+            self._save()
+
+    def snapshot(self) -> List[dict]:
+        with self.lock:
+            return [dict(e) for e in self.entries]
+
+    def path(self, name: str) -> Optional[Path]:
+        if not SHOT_NAME.match(name or ""):
+            return None
+        p = self.folder / name
+        return p if p.is_file() else None
+
+    def files(self) -> Iterable[Path]:
+        return [self.folder / e["file"] for e in self.snapshot()]

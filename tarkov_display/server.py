@@ -282,6 +282,34 @@ class Server:
         def profile_refresh(req, m, q, body):
             return ctx.profile_refresh(force=True)
 
+        @r("POST", "/api/profile/page")
+        def profile_page(req, m, q, body):
+            return ctx.profile_page()
+
+        @r("GET", "/api/kits")
+        def kits_state(req, m, q, body):
+            return ctx.kits_state()
+
+        @r("GET", "/api/loadouts/(loadout_[0-9_-]{17,24}\\.(?:jpg|png))")
+        def loadout_file(req, m, q, body):
+            return ctx.shot_file(m.group(1))
+
+        @r("GET", "/api/sync")
+        def sync_state(req, m, q, body):
+            return ctx.sync_state()
+
+        @r("POST", "/api/sync")
+        def sync_change(req, m, q, body):
+            return ctx.sync_change(body)
+
+        @r("POST", "/api/sync/now")
+        def sync_now(req, m, q, body):
+            return ctx.sync_now()
+
+        @r("POST", "/api/sync/test")
+        def sync_test(req, m, q, body):
+            return ctx.sync_test()
+
         @r("GET", "/api/lightkeeper")
         def lightkeeper(req, m, q, body):
             return ctx.lightkeeper_state()

@@ -85,11 +85,39 @@ def _():
     return f"AMD: {'yes' if ctl.color else 'no'}, gamma ramp: {'yes' if getattr(ctl, 'gamma', None) else 'no'}"
 
 
+@check("loadout screenshot: JPEG from Windows' encoder")
+def _():
+    from tarkov_display import loadoutshot
+    from tarkov_display.screen import ScreenSampler
+
+    w, h = 640, 360
+    bgra = bytes((x * 7 + y * 3) % 256 for y in range(h) for x in range(w) for _ in range(4))
+    data = loadoutshot.encode_jpeg(bgra, w, h)
+    assert data[:2] == b"\xff\xd8" and data[-2:] == b"\xff\xd9", data[:4]
+    _, ext = loadoutshot.encode(bgra, w, h)
+    assert ext == "jpg"
+    # A real screen grab of the whole desktop, encoded the same way (what Ctrl+Alt+L does).
+    s = ScreenSampler()
+    x, y, sw, sh = 0, 0, s._user32.GetSystemMetrics(0), s._user32.GetSystemMetrics(1)
+    grab, gw, gh = s.grab(x, y, sw, sh)
+    shot, ext = loadoutshot.encode(grab, gw, gh)
+    try:
+        from PIL import Image
+        import io
+
+        Image.open(io.BytesIO(data)).verify()
+        assert Image.open(io.BytesIO(shot)).size == (gw, gh)
+    except ImportError:
+        pass
+    return f"{len(data)} bytes for {w}x{h}; desktop {gw}x{gh} -> {len(shot) // 1024} KB {ext}"
+
+
 @check("global hotkeys register and unregister")
 def _():
     from tarkov_display.hotkeys import Hotkeys
 
-    hk = Hotkeys(lambda n: None, lambda: None, lambda: None, lambda: None, on_toggle_hover=lambda: None)
+    hk = Hotkeys(lambda n: None, lambda: None, lambda: None, lambda: None, on_toggle_hover=lambda: None,
+                 on_loadout=lambda: None)
     hk.start()
     time.sleep(1.0)
     hk.stop()

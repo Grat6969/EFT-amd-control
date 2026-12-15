@@ -259,6 +259,7 @@ class GameLink:
                     self.history_quests += len(new)
                 elif new:
                     self.push_completed(mode, new)
+                    self._sync("quest finished", 20)
             if history:
                 return
         elif ev.kind == "matching":
@@ -302,6 +303,14 @@ class GameLink:
                 self.raid["since"] = time.time()
             if ev.kind == "raid_end" and self.cfg.logs.refresh_after_raid:
                 payload["refreshed"] = self.web.refresh_after_raid() or None
+            if ev.kind == "raid_end" and not repeat:
+                # Later than the rest: the profile (and its kit) is fetched first.
+                self._sync("raid ended", 120)
+            if ev.kind == "raid" and not payload.get("scav"):
+                shots = getattr(self.web, "shots", None)
+                if shots is not None:  # screenshots of your kit just before this raid belong to it
+                    shots.attach_raid(payload.get("name") or payload.get("map"), payload.get("raidId"),
+                                      ev.mode or self.cfg.game_mode)
         elif ev.kind == "flea":
             if history:
                 return
@@ -317,6 +326,11 @@ class GameLink:
         if not repeat:
             self.events.appendleft(payload)
         self.web.publish("gamelog", payload)
+
+    def _sync(self, reason: str, delay: float) -> None:
+        syncer = getattr(self.web, "syncer", None)
+        if syncer is not None:
+            syncer.request(reason, delay)
 
     def scav_state(self) -> Optional[dict]:
         """When your Scav is ready again: counted from your last Scav raid's

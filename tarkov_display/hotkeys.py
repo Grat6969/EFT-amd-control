@@ -5,6 +5,7 @@ Ctrl+Alt+0     turn the overlay off/on (back to desktop settings)
 Ctrl+Alt+A     turn auto-adjust for dark areas off/on
 Ctrl+Alt+P     price-check the item under the mouse
 Ctrl+Alt+H     turn hover price check off/on
+Ctrl+Alt+L     save a screenshot of your loadout (gear screen)
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ WM_QUIT = 0x0012
 AUTO_HOTKEY_ID = 20
 SCAN_HOTKEY_ID = 21
 HOVER_HOTKEY_ID = 22
+LOADOUT_HOTKEY_ID = 23
 
 
 class Hotkeys:
@@ -34,12 +36,14 @@ class Hotkeys:
         on_toggle_auto: Callable[[], None],
         on_scan: Callable[[], None],
         on_toggle_hover: Optional[Callable[[], None]] = None,
+        on_loadout: Optional[Callable[[], None]] = None,
     ) -> None:
         self.on_profile = on_profile
         self.on_toggle = on_toggle
         self.on_toggle_auto = on_toggle_auto
         self.on_scan = on_scan
         self.on_toggle_hover = on_toggle_hover
+        self.on_loadout = on_loadout
         self._thread: Optional[threading.Thread] = None
         self._thread_id = 0
         self.failed: List[str] = []  # hotkeys another program already uses
@@ -60,6 +64,8 @@ class Hotkeys:
         keys = [(AUTO_HOTKEY_ID, "A"), (SCAN_HOTKEY_ID, "P")]
         if self.on_toggle_hover:
             keys.append((HOVER_HOTKEY_ID, "H"))
+        if self.on_loadout:
+            keys.append((LOADOUT_HOTKEY_ID, "L"))
         for hid, key in keys:
             if user32.RegisterHotKey(None, hid, mods, ord(key)):
                 registered.append(hid)
@@ -81,6 +87,8 @@ class Hotkeys:
                         self.on_scan()
                     elif msg.wParam == HOVER_HOTKEY_ID:
                         self.on_toggle_hover()
+                    elif msg.wParam == LOADOUT_HOTKEY_ID:
+                        self.on_loadout()
                     elif digit == 0:
                         self.on_toggle()
                     else:

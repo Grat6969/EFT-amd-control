@@ -1,5 +1,5 @@
 import { api, badge, button, card, ext, fmt, h, icon, loading, mount, segmented, select, toast, toggle } from "../lib.js";
-import { logsCard, profileCard, trackerCard } from "../link.js";
+import { logsCard, profileCard, syncCard, trackerCard } from "../link.js";
 import { on, setProgress, store } from "../store.js";
 
 const NAMES = {
@@ -153,6 +153,7 @@ export default {
         card("Game log reader", logsCard(), { sub: "off until you turn it on" }),
         card("TarkovTracker", trackerCard(), { sub: "import your progress" })),
       card("Your tarkov.dev profile", profileCard(), { sub: "level, skills, raid stats, kit" }),
+      card("Sync for Claude (GitHub)", syncCard(), { sub: "progress, usual kit and loadout screenshots, readable from any Claude chat" }),
       h("div.grid.cols-2",
         card("Data from tarkov.dev", dataBox, { cls: "" }),
         h("div.grid", { style: { alignContent: "start" } },

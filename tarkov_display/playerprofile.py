@@ -131,6 +131,72 @@ def level_for(experience: Optional[float], levels: Optional[List[dict]]) -> Opti
     return level
 
 
+# -- the kit on your PMC, attachments and all ----------------------------------------------
+
+WEAPON_SLOTS = ("FirstPrimaryWeapon", "SecondPrimaryWeapon", "Holster")
+GEAR_SLOTS = ("ArmorVest", "TacticalVest", "Headwear", "Earpiece", "FaceCover", "Eyewear", "Backpack")
+AMMO_SLOTS = re.compile(r"^(cartridges|patron_in_weapon.*|camora_\d+)$", re.IGNORECASE)
+# Parts every copy of an item comes with (soft armor inserts, a helmet's own
+# armor): not a choice you made, so not worth listing.
+BUILT_IN = re.compile(r"^(soft_armor|collar|groin|helmet_(top|back|ears|eyes|jaw))", re.IGNORECASE)
+
+
+def loadout(raw: dict, item_names: Optional[Dict[str, str]] = None) -> dict:
+    """Weapons with every attachment and the ammo loaded, and worn gear with
+    its plates and helmet parts. What's packed inside the rig or backpack
+    (grid contents) is left out: the profile is a snapshot, not a raid."""
+    names = item_names or {}
+    equipment = _get(raw, "equipment") or {}
+    root = _get(equipment, "Id")
+    items = [it for it in _get(equipment, "Items") or [] if isinstance(it, dict)]
+    children: Dict[Any, List[dict]] = {}
+    for it in items:
+        children.setdefault(_get(it, "parentId"), []).append(it)
+
+    def entry(it: dict) -> dict:
+        tpl = _get(it, "_tpl")
+        return {"slot": _get(it, "slotId"), "id": tpl, "name": names.get(tpl, tpl)}
+
+    def walk(item: dict, parts: List[dict], ammo: Dict[str, int], seen: set) -> None:
+        for child in children.get(_get(item, "_id"), []):
+            cid = _get(child, "_id")
+            if cid in seen:  # a damaged profile could loop
+                continue
+            seen.add(cid)
+            slot = str(_get(child, "slotId") or "")
+            if AMMO_SLOTS.match(slot):
+                tpl = _get(child, "_tpl")
+                if isinstance(tpl, str):
+                    count = _num(_get(child, "upd", "StackObjectsCount")) or 1
+                    ammo[tpl] = ammo.get(tpl, 0) + int(count)
+                continue
+            if _get(child, "location") is not None:  # packed in a grid, not attached
+                continue
+            if not BUILT_IN.match(slot):
+                parts.append(entry(child))
+            walk(child, parts, ammo, seen)
+
+    out: Dict[str, List[dict]] = {"weapons": [], "gear": []}
+    for it in children.get(root, []) if root is not None else []:
+        slot = _get(it, "slotId")
+        if slot not in WEAPON_SLOTS and slot not in GEAR_SLOTS:
+            continue
+        parts: List[dict] = []
+        ammo: Dict[str, int] = {}
+        walk(it, parts, ammo, {_get(it, "_id")})
+        e = dict(entry(it), parts=parts)
+        if slot in WEAPON_SLOTS:
+            best = max(ammo.items(), key=lambda kv: kv[1])[0] if ammo else None
+            e["ammo"] = {"id": best, "name": names.get(best, best)} if best else None
+            out["weapons"].append(e)
+        else:
+            out["gear"].append(e)
+    order = {s: i for i, s in enumerate(WEAPON_SLOTS + GEAR_SLOTS)}
+    for key in out:
+        out[key].sort(key=lambda e: order.get(e["slot"], 99))
+    return out
+
+
 def summarize(raw: dict, levels: Optional[List[dict]] = None, item_names: Optional[Dict[str, str]] = None) -> dict:
     """The parts of a profile RaidReady uses."""
     info = _get(raw, "info") or {}
@@ -162,6 +228,7 @@ def summarize(raw: dict, levels: Optional[List[dict]] = None, item_names: Option
         "pmc": raid_stats(_get(raw, "pmcStats"), "Pmc"),
         "scav": raid_stats(_get(raw, "scavStats"), "Scav"),
         "gear": gear,
+        "loadout": loadout(raw, names),
         "achievements": sorted(achievements) if isinstance(achievements, dict) else [],
         "updated": _num(_get(raw, "updated")),
     }
@@ -272,6 +339,33 @@ def export_lines(cached: Optional[dict]) -> List[str]:
     named = [s for s in skills if s["id"] in KEY_SKILLS or s["level"] >= 10]
     if named:
         out.append("- Skills: " + ", ".join(f"{s['name']} {s['level']}" for s in named[:14]))
-    if p.get("gear"):
+    kit = p.get("loadout") or {}
+    if kit.get("weapons") or kit.get("gear"):
+        out.append("- Kit on my PMC when the profile was fetched:")
+        out += ["  - " + line for line in kit_lines(kit)]
+    elif p.get("gear"):
         out.append("- Kit on my PMC right now: " + ", ".join(f"{g['name']}" for g in p["gear"][:12]))
     return out + [""]
+
+
+SLOT_NAMES = {"FirstPrimaryWeapon": "Primary", "SecondPrimaryWeapon": "Second primary", "Holster": "Pistol",
+              "ArmorVest": "Armor", "TacticalVest": "Rig", "Headwear": "Helmet", "Earpiece": "Headset",
+              "FaceCover": "Face cover", "Eyewear": "Eyewear", "Backpack": "Backpack"}
+
+
+def kit_lines(kit: dict) -> List[str]:
+    """One line per weapon (with attachments and ammo) and per piece of gear."""
+    lines = []
+    for w in kit.get("weapons") or []:
+        text = f"{SLOT_NAMES.get(w.get('slot'), w.get('slot'))}: {w.get('name')}"
+        if w.get("ammo"):
+            text += f", loaded with {w['ammo'].get('name')}"
+        if w.get("parts"):
+            text += ". Attachments: " + ", ".join(str(x.get("name")) for x in w["parts"])
+        lines.append(text)
+    for g in kit.get("gear") or []:
+        text = f"{SLOT_NAMES.get(g.get('slot'), g.get('slot'))}: {g.get('name')}"
+        if g.get("parts"):
+            text += " (" + ", ".join(str(x.get("name")) for x in g["parts"]) + ")"
+        lines.append(text)
+    return lines

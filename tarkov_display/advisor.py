@@ -494,8 +494,9 @@ def _map_name(name_id: Optional[str], maps: List[dict]) -> str:
 def build(*, progress: dict, tasks: Optional[List[dict]], stations: Optional[List[dict]], maps: Optional[List[dict]],
           history: Optional[dict] = None, item_names: Optional[Dict[str, str]] = None, game_mode: str = "regular",
           app_version: str = "", now: Optional[datetime] = None, traders: Optional[List[dict]] = None,
-          prices: Optional[Dict[str, dict]] = None, profile: Optional[dict] = None) -> str:
-    """The export as Markdown."""
+          prices: Optional[Dict[str, dict]] = None, profile: Optional[dict] = None,
+          kit: Optional[List[str]] = None) -> str:
+    """The export as Markdown. ``kit``: the "My usual kit" section (kits.export_lines)."""
     now = now or datetime.now()
     tasks, stations, maps = tasks or [], stations or [], maps or []
     names = dict(item_names or {})
@@ -538,6 +539,8 @@ def build(*, progress: dict, tasks: Optional[List[dict]], stations: Optional[Lis
         out.append("- Trader levels: not entered (quest availability only checks the player level each loyalty level needs)")
     if profile and profile.get("profile"):
         out += [""] + playerprofile.export_lines(profile)[:-1]
+    if kit:
+        out += [""] + list(kit)[:-1] if kit[-1] == "" else [""] + list(kit)
     if "lightkeeper" in (adv.get("goal") or "").lower() or standing:
         checklist = lightkeeper_checklist(tasks, traders, progress)
         out += ["", "## Road to Lightkeeper", "", "_Requirements after the 1.1.5 Lighthouse rework, per community guides._", ""]

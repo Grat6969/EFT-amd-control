@@ -3,6 +3,7 @@ progress, and the window (a local web page shown in an Edge app window)."""
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import threading
@@ -11,7 +12,8 @@ from collections import deque
 from dataclasses import asdict
 from typing import List, Optional
 
-from . import APP_NAME, __version__, advisor, gamelogs, keyrooms, playerprofile, questmap, screenshots, staticapi, story
+from . import (APP_NAME, __version__, advisor, cloudsync, gamelogs, keyrooms, kits, loadoutshot, playerprofile, questmap,
+               screenshots, secretstore, staticapi, story)
 from .app import App
 from .datasets import DATASETS, DataStore
 from .linking import GameLink
@@ -38,6 +40,7 @@ HOVER_POPUP_SECONDS = 60   # a hover price stays until you move the mouse away, 
 UPDATE_CHECK_EVERY = 6 * 3600
 RAID_REFRESH_GAP = 120     # a burst of "raid over" messages refreshes once
 AFTER_RAID = ("traders",)  # besides prices: trader restock timers
+SYNC_KIT_SAMPLES = 300     # kit snapshots sent to GitHub per game mode (the average uses all of them)
 WATCH_FRESH = 30 * 60      # the price watch announces deals only from a price list this new
 
 
@@ -89,6 +92,11 @@ class WebApp:
         self.profiles = playerprofile.ProfileStore(self.cfg_dir)
         self.position: Optional[dict] = None  # from your last in-raid screenshot (see screenshots.py)
         self.profile_status: dict = {"running": False, "error": None}
+        self._kits: dict = {}  # game mode -> KitHistory (see kits.py)
+        self._kits_lock = threading.Lock()
+        self.shots = kits.LoadoutShots(self.cfg_dir / "loadouts", cfg.sync.keep_shots)
+        self.syncer = cloudsync.Syncer(self._sync_ready, self._sync_run, self._sync_status)
+        self.app.on_loadout = self.loadout_shot
         self.server = self._bind(port or cfg.port, restarted)
 
     # -- setup ----------------------------------------------------------
@@ -415,6 +423,12 @@ class WebApp:
                 raise ValueError("Couldn't find your account id in Tarkov's logs. Turn on the game log reader and start the game once.")
             result = self.profiles.fetch(aid, mode, self._item_names(), force=force)
             self._apply_profile(mode, result.get("profile") or {})
+            try:
+                if self.kits_for(mode).record(result, self._flea_prices()):
+                    log.info("New kit snapshot from the profile")
+                    self.syncer.request("new kit snapshot", 15)
+            except Exception:
+                log.exception("Couldn't save the kit snapshot")
             self.profile_status.update(running=False, error=None)
             self.publish("profile", self.profile_state())
             return self.profile_state()
@@ -596,7 +610,210 @@ class WebApp:
             traders=self.store.get("traders", 20)["data"],
             prices=prices,
             profile=self.profiles.cached(self.app.config.game_mode),
+            kit=self.kit_lines(),
         )
+
+    # -- your usual kit and loadout screenshots (see kits.py) ------------
+
+    def kits_for(self, mode: str) -> kits.KitHistory:
+        mode = mode if mode in ("regular", "pve") else "regular"
+        with self._kits_lock:
+            if mode not in self._kits:
+                self._kits[mode] = kits.KitHistory(self.cfg_dir / f"kits_{mode}.json")
+            return self._kits[mode]
+
+    def _flea_prices(self) -> dict:
+        return {i.id: (i.last_low or i.avg24h) for i in self.app.prices.items}
+
+    def kit_lines(self, mode: Optional[str] = None) -> List[str]:
+        mode = mode or self.app.config.game_mode
+        shots = [e for e in self.shots.snapshot() if e.get("mode") in (None, mode)]
+        return kits.export_lines(self.kits_for(mode).snapshot(), shots)
+
+    def kits_state(self) -> dict:
+        mode = self.app.config.game_mode
+        samples = self.kits_for(mode).snapshot()
+        return {"average": kits.average(samples), "snapshots": len(samples),
+                "latest": samples[-1] if samples else None,
+                "shots": [{k: v for k, v in e.items() if k != "synced"} for e in self.shots.snapshot()[-12:]],
+                "shotCount": len(self.shots.snapshot()), "lines": self.kit_lines(mode)}
+
+    def loadout_shot(self) -> Optional[dict]:
+        """Ctrl+Alt+L: save a picture of the Tarkov window (your gear screen)."""
+        from .popup import ACCENT, BAD, MUTED
+
+        cfg = self.app.config
+        try:
+            from .screen import ScreenSampler
+
+            cursor = ScreenSampler().cursor_pos()
+        except Exception:
+            cursor = (0, 0)
+        try:
+            self.app._clear_popup()  # not in the picture
+            bgra, w, h = loadoutshot.capture_game(cfg.process_names)
+            data, ext = loadoutshot.encode(bgra, w, h)
+            del bgra
+            entry = self.shots.add(data, ext, cfg.game_mode, w, h)
+            raid = self.link.raid_state()
+            if raid:  # pressed in a raid: it's this raid's kit
+                self.shots.attach_raid(raid.get("name") or raid.get("map"), raid.get("raidId"), cfg.game_mode)
+            queued = self.syncer.request("loadout screenshot", 10)
+        except Exception as exc:
+            log.warning("Loadout screenshot failed: %s", exc)
+            if self.popup:
+                self.popup.show("Loadout screenshot failed", "", [], [("", str(exc), BAD)], "", cursor, 8)
+            self.publish("gamelog", {"kind": "loadout_error", "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                     "message": str(exc)})
+            return None
+        size = f"{len(data) / 1024:,.0f} KB"
+        note = ("Sending it to your GitHub sync in a few seconds." if queued else
+                "Saved on this PC. Turn on GitHub sync in Settings so Claude can see it.")
+        if self.popup:
+            self.popup.show("Loadout saved", f"{w}×{h} {ext.upper()} · {size}", [],
+                            [("", note, MUTED if queued else ACCENT)], "", cursor, 5)
+        payload = {"kind": "loadout", "time": time.strftime("%Y-%m-%d %H:%M:%S"), "file": entry["file"],
+                   "size": len(data), "synced": queued}
+        self.link.events.appendleft(payload)
+        self.publish("gamelog", payload)
+        log.info("Saved loadout screenshot %s (%s)", entry["file"], size)
+        return entry
+
+    def shot_file(self, name: str):
+        path = self.shots.path(name)
+        if not path:
+            raise KeyError("no such screenshot")
+        ctype = "image/jpeg" if path.suffix == ".jpg" else "image/png"
+        return Raw(path.read_bytes(), ctype, {"Cache-Control": "no-store"})
+
+    # -- sync to a private GitHub repository (see cloudsync.py) ----------
+
+    def _sync_token(self) -> str:
+        try:
+            return secretstore.unprotect(self.app.config.sync.token)
+        except Exception as exc:
+            log.warning("Couldn't read the saved GitHub token: %s", exc)
+            return ""
+
+    def _sync_ready(self) -> bool:
+        s = self.app.config.sync
+        return bool(s.enabled and s.repo and s.token)
+
+    def _sync_files(self, reason: str):
+        cfg = self.app.config
+        files = {
+            "README.md": cloudsync.REPO_README.encode("utf-8"),
+            "raidready.md": self.advisor_text().encode("utf-8"),
+        }
+        history = {m: self.kits_for(m).snapshot()[-SYNC_KIT_SAMPLES:] for m in ("regular", "pve")}
+        history = {m: s for m, s in history.items() if s}
+        files["kit-history.json"] = json.dumps({"current": cfg.game_mode, "modes": history}, indent=1).encode("utf-8")
+        entries = self.shots.snapshot()
+        files[cloudsync.SHOTS_DIR + "index.json"] = json.dumps(
+            [{k: v for k, v in e.items() if k != "synced"} for e in entries], indent=1).encode("utf-8")
+        keep, new = set(), []
+        for e in entries:
+            path = cloudsync.SHOTS_DIR + e["file"]
+            keep.add(path)
+            if not e.get("synced"):
+                try:
+                    files[path] = (self.shots.folder / e["file"]).read_bytes()
+                    new.append(e["file"])
+                except OSError:
+                    keep.discard(path)
+        return files, keep, new
+
+    def _sync_run(self, reason: str) -> Optional[dict]:
+        s = self.app.config.sync
+        token = self._sync_token()
+        if not s.repo or not token:
+            raise cloudsync.SyncError("Set the repository and token first.")
+        gh = cloudsync.GitHub(s.repo, token)
+        files, keep, new = self._sync_files(reason)
+        result = gh.push(files, prune_dir=cloudsync.SHOTS_DIR, keep=keep, message=f"RaidReady: {reason}")
+        del files
+        self.shots.mark_synced(new)
+        return result
+
+    def _sync_status(self, status: dict) -> None:
+        if not status.get("running"):
+            self.app.config.sync.last = {k: status.get(k) for k in ("ok", "message", "time", "commit", "reason")}
+            try:
+                self.app.save()
+            except OSError as exc:  # e.g. the file is busy for a moment; the next save catches up
+                log.info("Couldn't save the sync result: %s", exc)
+        self.publish("sync", self.sync_state())
+
+    def sync_state(self) -> dict:
+        s = self.app.config.sync
+        repo = s.repo
+        return {
+            "enabled": s.enabled, "repo": repo, "token": secretstore.mask(self._sync_token()) or None,
+            "keepShots": s.keep_shots, "running": bool(self.syncer.status.get("running")),
+            "last": s.last or None, "url": f"https://github.com/{repo}" if repo else None,
+            "shots": len(self.shots.snapshot()),
+        }
+
+    def sync_change(self, body) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError("bad request")
+        s = self.app.config.sync
+        try:
+            if "repo" in body:
+                text = str(body["repo"] or "").strip()
+                s.repo = cloudsync.parse_repo(text) if text else ""
+            if "token" in body:
+                value = str(body["token"] or "").strip()
+                s.token = secretstore.protect(cloudsync.check_token(value)) if value else ""
+        except cloudsync.SyncError as exc:
+            raise ValueError(str(exc)) from None
+        if "keepShots" in body:
+            s.keep_shots = int(_clamp(body["keepShots"], 10, 2000, int))
+            self.shots.set_keep(s.keep_shots)
+        if "enabled" in body:
+            s.enabled = bool(body["enabled"])
+        self.app.save()
+        if s.enabled and ("enabled" in body or "repo" in body or "token" in body):
+            self.syncer.request("sync turned on", 3)
+        return self.sync_state()
+
+    def sync_now(self) -> dict:
+        s = self.app.config.sync
+        if not s.repo or not self._sync_token():
+            raise ValueError("Set the repository and token first.")
+        status = self.syncer.sync_now("sync now")
+        if not status.get("ok"):
+            raise ValueError(status.get("message") or "Sync failed")
+        return self.sync_state()
+
+    def sync_test(self) -> dict:
+        s = self.app.config.sync
+        token = self._sync_token()
+        if not s.repo or not token:
+            raise ValueError("Set the repository and token first.")
+        try:
+            info = cloudsync.GitHub(s.repo, token).info()
+        except cloudsync.SyncError as exc:
+            raise ValueError(str(exc)) from None
+        if not info.get("private"):
+            raise ValueError(f"{s.repo} is public. Make it private on GitHub first; RaidReady only syncs to private repositories.")
+        if isinstance(info.get("permissions"), dict) and info["permissions"].get("push") is False:
+            raise ValueError("The token can read this repository but not write to it. Give it Contents: Read and write.")
+        return {"ok": True, "message": f"Connected to {info.get('full_name') or s.repo} (private)."}
+
+    def profile_page(self) -> dict:
+        """Open your profile on tarkov.dev in the browser: the site fetches a
+        fresh copy from BSG (after its browser check), which RaidReady can
+        then read. The window asks RaidReady to read it a little later."""
+        import webbrowser
+
+        aid = self._account_id()
+        if not aid:
+            raise ValueError("Couldn't find your account id in Tarkov's logs. Turn on the game log reader and start the game once.")
+        mode = "pve" if self.app.config.game_mode == "pve" else "regular"
+        url = f"https://tarkov.dev/players/{mode}/{aid}"
+        webbrowser.open(url)
+        return {"url": url}
 
     def advisor_export(self) -> dict:
         text = self.advisor_text()
@@ -984,6 +1201,8 @@ class WebApp:
             threading.Thread(target=target, name=name, daemon=True).start()
         self.link.start_logs()
         threading.Thread(target=self.link.auto_import, name="TrackerImport", daemon=True).start()
+        self.syncer.start()
+        self.syncer.request("app started", 90)
         if self.app.config.logs.profile:
             threading.Thread(target=lambda: self.profile_refresh(quiet=True), name="Profile", daemon=True).start()
         if self.open_on_start:
@@ -1004,6 +1223,7 @@ class WebApp:
 
     def shutdown(self) -> None:
         self.stop_event.set()
+        self.syncer.stop()
         self.link.stop_logs()
         # Release the hotkeys and put the display back before freeing the port:
         # a restarted copy starts as soon as the port is free, and must find
