@@ -296,55 +296,120 @@ export function profileCard() {
 
 export function syncCard() {
   const box = h("div");
-  let st = null, kit = null, busy = false;
+  let st = null, kit = null, busy = false, logsOn = false, profileOn = false, showSteps = false, testError = "";
+  let user = "";
+  const REPO_NAME = "raidready-sync";
   const post = async (body) => {
     try { st = await api("sync", { method: "POST", body }); draw(); return true; }
     catch (e) { toast(e.message, { kind: "bad", timeout: 10000 }); return false; }
   };
+  const repoUrl = () => `https://github.com/new?name=${REPO_NAME}&visibility=private&description=${encodeURIComponent("RaidReady sync for Claude")}`;
+  const tokenUrl = () => "https://github.com/settings/personal-access-tokens/new?" + new URLSearchParams({
+    name: "RaidReady sync", description: `Lets RaidReady update ${REPO_NAME}`, target_name: user, expires_in: "365", contents: "write",
+  }).toString();
+  const step = (n, done, title, ...body) => h("div.wiz-step" + (done ? ".done" : ""),
+    h("div.wiz-num", done ? icon("check", 14) : String(n)),
+    h("div.grow", h("div.wiz-title", title), done ? null : h("div.wiz-body", ...body)));
+
+  async function turnOnLogs() {
+    try {
+      if (!logsOn) await api("gamelog", { method: "POST", body: { enabled: true } });
+      if (!profileOn) await api("profile", { method: "POST", body: { enabled: true } });
+      api("profile/refresh", { method: "POST", body: {} }).catch(() => {});
+      toast("Game log reader and profile are on.", { kind: "good" });
+    } catch (e) { toast(e.message, { kind: "bad" }); }
+    load();
+  }
+  async function testAndTurnOn() {
+    busy = true; testError = ""; draw();
+    try {
+      await api("sync/test", { method: "POST", body: {} });
+      st = await api("sync", { method: "POST", body: { enabled: true } });
+      st = await api("sync/now", { method: "POST", body: {} });
+      toast("All set: RaidReady synced to GitHub and will keep it up to date.", { kind: "good", timeout: 8000 });
+    } catch (e) { testError = e.message; st = await api("sync").catch(() => st); }
+    busy = false; draw();
+  }
+  function question() {
+    return `Read my private GitHub repo ${st.repo || "your-name/" + REPO_NAME} (start with raidready.md, and look at the newest pictures in loadouts/) and tell me what I should run next.`;
+  }
+
+  function steps() {
+    const userInput = h("input", { type: "text", placeholder: "your GitHub username", value: user, spellcheck: "false", style: { width: "200px" },
+      oninput: (e) => { user = e.target.value.trim(); } });
+    const tokenInput = h("input", { type: "password", placeholder: "paste the token here (github_pat_…)", autocomplete: "off", spellcheck: "false", style: { width: "300px" } });
+    const linkBtn = (label, url) => button(label, () => {
+      if (!user) { toast("Type your GitHub username first (step 2).", { kind: "warn" }); return; }
+      window.open(url(), "_blank", "noopener");
+    }, { kind: "primary small", iconName: "external" });
+    const last = st.last;
+    return h("div.wiz",
+      step(1, logsOn && profileOn, "Turn on the game log reader and your tarkov.dev profile",
+        h("div.muted.small", "So RaidReady knows when a raid ends or a quest is done, and can read your kit. This sends your account id to tarkov.dev."),
+        button("Turn both on", turnOnLogs, { kind: "primary small", iconName: "check" })),
+      step(2, !!st.repo, "Make a private repository on GitHub",
+        h("div.muted.small", "Type your GitHub username, open GitHub (the name and Private are already filled in), press ",
+          h("strong", "Create repository"), ", then come back and press I made it."),
+        h("div.toolbar", userInput, linkBtn("Open GitHub", repoUrl),
+          button("I made it", () => {
+            if (!user) { toast("Type your GitHub username first.", { kind: "warn" }); return; }
+            post({ repo: `${user}/${REPO_NAME}` });
+          }, { kind: "small" }))),
+      step(3, !!st.token, "Make a token so RaidReady can write to it",
+        h("div.muted.small", "Open the token page (name, expiry and permission are filled in). Only one thing to pick: ",
+          h("strong", "Repository access → Only select repositories → " + REPO_NAME), ". Then press ", h("strong", "Generate token"),
+          ", copy it, and paste it here. It's stored encrypted for your Windows account."),
+        h("div.toolbar", linkBtn("Open the token page", tokenUrl)),
+        h("div.toolbar", tokenInput,
+          button("Save token", () => post({ token: tokenInput.value }).then((ok) => ok && toast("Token saved.", { kind: "good" })), { kind: "small" }))),
+      step(4, st.enabled && last?.ok, "Test it and turn on sync",
+        h("div.muted.small", "Checks the repository is private and the token can write to it, then sends your first sync."),
+        testError || (last && !last.ok) ? h("div.note.warn", icon("alert", 16), h("div", testError || last.message)) : null,
+        button(busy ? "Working…" : "Test and turn on", testAndTurnOn, { kind: "primary small", iconName: "upload", disabled: busy || !st.repo || !st.token })),
+      step(5, false, "Ask Claude",
+        h("div.muted.small", "In Claude, connect GitHub (Settings → Connectors) and let it see ", h("strong", REPO_NAME),
+          ". Then ask in any chat, on your phone too:"),
+        h("div.wiz-quote", question()),
+        button("Copy the question", async () => {
+          try { await navigator.clipboard.writeText(question()); toast("Copied.", { kind: "good" }); }
+          catch { toast("Couldn't copy: select the text and copy it.", { kind: "warn" }); }
+        }, { kind: "small" })));
+  }
+
   const draw = () => {
     if (!st) { mount(box, h("div.muted", "Loading…")); return; }
-    const repo = h("input", { type: "text", placeholder: "your-name/raidready-sync", value: st.repo || "", spellcheck: "false", style: { width: "240px" } });
-    const token = h("input", { type: "password", placeholder: "github_pat_…", autocomplete: "off", spellcheck: "false", style: { width: "240px" } });
+    if (!user && st.repo) user = st.repo.split("/")[0];
     const keep = h("input", { type: "number", min: 10, max: 2000, value: st.keepShots, style: { width: "80px" },
       onchange: (e) => post({ keepShots: Number(e.target.value) || 200 }) });
     const last = st.last;
     const ready = st.repo && st.token;
+    const setUp = logsOn && profileOn && ready && st.enabled && last?.ok;
     mount(box,
       h("div.muted.small", { style: { marginBottom: "8px" } },
-        "Writes your progress, usual kit and loadout screenshots to a private GitHub repository of yours after raids and finished quests. ",
-        "In a Claude chat with GitHub connected, Claude reads it before answering, from your phone too. No Claude API key, and Claude doesn't need to be open on this PC."),
-      row("Repository", "A private repository just for this. Make an empty one on GitHub first.",
-        h("div", { style: { display: "flex", gap: "6px" } }, repo,
-          button("Save", () => post({ repo: repo.value }).then((ok) => ok && toast("Repository saved.", { kind: "good" })), { kind: "small" }))),
-      row("GitHub token", st.token ? h("span", "Saved: ", h("code", st.token), " (stored encrypted for your Windows account)") : "Not set",
-        h("div", { style: { display: "flex", gap: "6px" } }, token,
-          button("Save", () => post({ token: token.value }).then((ok) => ok && toast("Token saved.", { kind: "good" })), { kind: "small" }),
-          st.token ? button("Remove", () => post({ token: "" }), { kind: "ghost small" }) : null)),
-      row("Sync automatically", "After each raid, each finished quest, a new kit snapshot and each loadout screenshot.",
-        toggle("", st.enabled, (v) => post({ enabled: v }))),
-      row("Loadout screenshots to keep", `Ctrl+Alt+L on your gear screen saves one. Older ones are deleted here and on GitHub. ${st.shots} saved now.`, keep),
-      h("div.toolbar", { style: { marginTop: "8px" } },
-        button("Test", async () => {
-          try { const r = await api("sync/test", { method: "POST", body: {} }); toast(r.message, { kind: "good" }); }
-          catch (e) { toast(e.message, { kind: "bad", timeout: 12000 }); }
-        }, { kind: "ghost small", disabled: !ready }),
-        button(busy || st.running ? "Syncing…" : "Sync now", async () => {
-          busy = true; draw();
-          try { st = await api("sync/now", { method: "POST", body: {} }); toast(st.last?.message || "Synced.", { kind: "good" }); }
-          catch (e) { toast(e.message, { kind: "bad", timeout: 12000 }); st = await api("sync").catch(() => st); }
-          busy = false; draw();
-        }, { kind: "primary small", iconName: "upload", disabled: !ready || busy || st.running }),
-        st.url ? ext(st.url, "Open on GitHub", "small") : null),
-      last?.time ? h("div.small" + (last.ok ? ".up" : ".down"), { style: { marginTop: "6px" } },
-        `Last sync ${fmt.ago(last.time * 1000)}${last.reason ? ` (${last.reason})` : ""}: ${last.message}`) : null,
-      kit ? kitBox(kit) : null,
-      h("details", { style: { marginTop: "10px" } }, h("summary", "How to set it up (5 minutes)"),
-        h("ol.small",
-          h("li", "On GitHub, ", ext("https://github.com/new", "make a new repository"), ", e.g. raidready-sync. Set it to ", h("strong", "Private"), "."),
-          h("li", ext("https://github.com/settings/personal-access-tokens/new", "Make a fine-grained token"), ": Repository access → Only select repositories → that one. ",
-            "Permissions → Repository → Contents: ", h("strong", "Read and write"), ". Pick an expiry (up to a year), then generate and copy it."),
-          h("li", "Paste the repository name and the token above, press Test, then turn on Sync automatically."),
-          h("li", "In Claude, connect GitHub and ask away: \"read my raidready-sync repo, what should I run next?\""))));
+        "Lets Claude see your progress, usual kit and loadout screenshots from any chat, on your phone too. ",
+        "RaidReady writes them to a private GitHub repository of yours after each raid and finished quest. No Claude API key, and Claude doesn't need to be open on this PC."),
+      setUp && !showSteps
+        ? h("div.toolbar", h("span.small.up", icon("check", 14), " Set up and syncing"),
+          button("Show the setup steps", () => { showSteps = true; draw(); }, { kind: "ghost small" }))
+        : steps(),
+      ready ? h("div", { style: { marginTop: "12px" } },
+        row("Sync automatically", "After each raid, each finished quest, a new kit snapshot and each loadout screenshot.",
+          toggle("", st.enabled, (v) => post({ enabled: v }))),
+        row("Loadout screenshots to keep", `Ctrl+Alt+L on your gear screen saves one. Older ones are deleted here and on GitHub. ${st.shots} saved now.`, keep),
+        h("div.toolbar", { style: { marginTop: "8px" } },
+          button(busy || st.running ? "Syncing…" : "Sync now", async () => {
+            busy = true; draw();
+            try { st = await api("sync/now", { method: "POST", body: {} }); toast(st.last?.message || "Synced.", { kind: "good" }); }
+            catch (e) { toast(e.message, { kind: "bad", timeout: 12000 }); st = await api("sync").catch(() => st); }
+            busy = false; draw();
+          }, { kind: "small", iconName: "upload", disabled: busy || st.running }),
+          st.url ? ext(st.url, "Open on GitHub", "small") : null,
+          button("Start over", () => {
+            if (confirm("Remove the saved repository and token? (Nothing on GitHub is deleted.)")) post({ repo: "", token: "", enabled: false });
+          }, { kind: "ghost small" })),
+        last?.time ? h("div.small" + (last.ok ? ".up" : ".down"), { style: { marginTop: "6px" } },
+          `Last sync ${fmt.ago(last.time * 1000)}${last.reason ? ` (${last.reason})` : ""}: ${last.message}`) : null) : null,
+      kit ? kitBox(kit) : null);
   };
   function kitBox(k) {
     const lines = (k.lines || []).filter((l) => l && !l.startsWith("## ") && !l.startsWith("- Loadout screenshots"));
@@ -358,11 +423,13 @@ export function syncCard() {
         k.shots.slice(-6).reverse().map((s) => h("a", { href: src(s), target: "_blank", title: `${s.file}${s.map ? " · " + s.map : ""}` },
           h("img", { src: src(s), loading: "lazy", alt: s.file, style: { width: "120px", borderRadius: "4px" } })))) : null);
   }
-  const load = async () => {
+  async function load() {
     try { st = await api("sync"); } catch (e) { mount(box, h("div.muted", e.message)); return; }
+    const [logs, prof] = await Promise.all([api("gamelog").catch(() => null), api("profile").catch(() => null)]);
+    logsOn = !!logs?.enabled; profileOn = !!prof?.enabled;
     kit = await api("kits").catch(() => null);
     draw();
-  };
+  }
   const off = on((kind, detail) => {
     if (st && !box.isConnected) { off(); return; }  // the settings page was closed
     if (kind === "sync" && detail) { st = detail; draw(); }

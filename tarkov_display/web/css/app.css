@@ -746,3 +746,15 @@ body.popout #app { display: block; }
 .unplaced summary { cursor: pointer; color: var(--text-2); font-size: 13px; margin-bottom: 6px; }
 .unplaced-objs { margin: 4px 0 0 16px; padding: 0; color: var(--text-2); }
 .unplaced-row { align-items: flex-start; }
+
+/* Sync for Claude: setup steps */
+.wiz { display: flex; flex-direction: column; gap: 10px; }
+.wiz-step { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.08)); border-radius: 8px; }
+.wiz-step.done { opacity: .6; padding: 6px 12px; }
+.wiz-num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 13px;
+  background: var(--accent-soft, rgba(216,196,143,.15)); color: var(--accent, #d8c48f); }
+.wiz-step.done .wiz-num { background: transparent; color: var(--good, #7cc47f); }
+.wiz-title { font-weight: 600; margin: 2px 0 4px; }
+.wiz-body { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.wiz-body .toolbar { flex-wrap: wrap; }
+.wiz-quote { font-size: 13px; padding: 8px 10px; border-left: 3px solid var(--accent, #d8c48f); background: rgba(255,255,255,.03); border-radius: 4px; }
