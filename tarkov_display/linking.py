@@ -271,6 +271,7 @@ class GameLink:
             mode = ev.mode or self.cfg.game_mode
             the_map = next((m for m in self.data_for(mode, "maps", fetch=True) or []
                             if (m.get("nameId") or "").lower() == (ev.data.get("map") or "").lower()), None)
+            shown = False
             if the_map:
                 payload.update(name=the_map.get("name"), normalizedName=the_map.get("normalizedName"), mapId=the_map.get("id"))
                 if mode == self.cfg.game_mode:
@@ -281,6 +282,12 @@ class GameLink:
                         kit = None
                     if kit and (kit["bring"] or kit["quests"]):
                         payload["kit"] = kit
+                        shown = bool(kit.get("shown"))
+            if mode == self.cfg.game_mode:
+                try:
+                    self.web.raid_queued(popup_shown=shown)  # the kit you're bringing is locked in now
+                except Exception:
+                    log.debug("raid window failed", exc_info=True)
             self.web.publish("gamelog", payload)
             return  # not worth a line in the event list
         elif ev.kind in ("raid", "raid_end"):
@@ -308,9 +315,14 @@ class GameLink:
             if ev.kind == "raid_end" and self.cfg.logs.refresh_after_raid:
                 payload["refreshed"] = self.web.refresh_after_raid() or None
             if ev.kind == "raid_end" and not repeat:
-                self.web.after_raid(scav=was_scav)  # your profile and kit (and a reminder to update them)
+                self.web.after_raid(scav=was_scav)  # closes the raid window, then reads your profile
                 # Later than the rest: the profile (and its kit) is fetched first.
                 self._sync("raid ended", 120)
+            if ev.kind == "raid" and (ev.mode or self.cfg.game_mode) == self.cfg.game_mode:
+                try:
+                    self.web.raid_loaded(scav=bool(payload.get("scav")))
+                except Exception:
+                    log.debug("raid window failed", exc_info=True)
             if ev.kind == "raid" and not payload.get("scav"):
                 shots = getattr(self.web, "shots", None)
                 if shots is not None:  # screenshots of your kit just before this raid belong to it

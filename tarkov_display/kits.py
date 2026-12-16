@@ -2,13 +2,16 @@
 
 Two sources feed it:
 
-* **Profile snapshots.** Every time RaidReady reads your public profile from
-  tarkov.dev (after each raid, or when you press the button), the kit on your
-  PMC, attachments and all, is saved here. tarkov.dev only fetches a fresh
-  profile when someone opens your page on its site, so a new snapshot is
-  only kept when the profile actually changed. A kit only counts once
-  you've worn it two raids in a row, and each snapshot counts as one raid,
-  however many raids went by before tarkov.dev was updated (see ``weights``).
+* **Profile snapshots of the kit you brought in.** tarkov.dev only fetches a
+  fresh copy of your public profile when someone opens your page on its
+  site, and each copy is stamped with when it was taken (``updated``). The
+  game locks your kit when you press Ready and only writes the raid's
+  results when it ends, so a copy taken between queueing and the end of a
+  PMC raid shows exactly what you brought, whether you survive or die. Only
+  those copies are kept: one per raid (see ``RaidWindows``). Copies taken
+  in your stash show what you came out with (loot included, nothing after a
+  death), so they're ignored. A kit only counts once you've brought it two
+  raids in a row, and each snapshot counts as one raid (see ``weights``).
 * **Loadout screenshots** (Ctrl+Alt+L): a picture of your gear screen, kept
   as a JPEG with the time and, once you load in, the raid's map. RaidReady
   doesn't read the pictures; Claude does, when you ask (see cloudsync.py).
@@ -39,6 +42,10 @@ from .playerprofile import SLOT_NAMES
 log = logging.getLogger(__name__)
 
 MAX_SAMPLES = 1000      # about 2 MB of history at most
+MAX_WINDOWS = 50        # recent queues and raids kept to sort profile copies by
+# Samples saved before v1.18 were read after raids (the kit you came out
+# with), so they're kept in the file but not counted.
+IN_RAID = "raid"
 SHOT_RAID_WINDOW = 45 * 60  # a screenshot this long before loading in belongs to that raid
 SHOT_NAME = re.compile(r"^loadout_\d{4}-\d{2}-\d{2}_\d{6}(?:_\d+)?\.(?:jpg|png)$")
 
@@ -85,56 +92,154 @@ def kit_value(kit: dict, prices: Optional[Dict[str, float]]) -> Optional[int]:
     return int(total) if known else None
 
 
+def _seconds(stamp) -> Optional[float]:
+    """tarkov.dev's ``updated`` stamp in seconds (it may come in milliseconds)."""
+    if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or stamp <= 0:
+        return None
+    return stamp / 1000.0 if stamp > 1e11 else float(stamp)
+
+
 class KitHistory:
-    """Profile snapshots of your kit, one file per game mode."""
+    """Snapshots of the kit you brought into PMC raids, one file per game mode.
+
+    It also keeps your recent raid windows: each opens when you queue (press
+    Ready), is confirmed as a PMC raid when you load in (or dropped if it's
+    a Scav raid or you backed out) and closes when the raid ends. A profile
+    copy counts only if tarkov.dev took it inside a PMC raid's window."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.Lock()
         data = _read(path, {})
         samples = data.get("samples") if isinstance(data, dict) else None
+        windows = data.get("windows") if isinstance(data, dict) else None
         self.samples: List[dict] = [s for s in samples or [] if isinstance(s, dict) and isinstance(s.get("loadout"), dict)]
+        self.windows: List[dict] = [w for w in windows or [] if isinstance(w, dict) and isinstance(w.get("start"), (int, float))]
+
+    # -- raid windows ------------------------------------------------------
+
+    def queued(self, now: Optional[float] = None) -> None:
+        """You pressed Ready: a new window. An earlier one never loaded into
+        (you backed out) is dropped, with any copy taken in it."""
+        now = time.time() if now is None else now
+        with self.lock:
+            self._drop_unconfirmed()
+            self.windows.append({"start": now, "end": None, "pmc": None})
+            del self.windows[:-MAX_WINDOWS]
+            self._save()
+
+    def loaded(self, scav: bool, now: Optional[float] = None) -> None:
+        """You loaded into a raid. A Scav raid drops the window; a PMC raid
+        confirms it (or opens one now, if RaidReady missed the queue)."""
+        now = time.time() if now is None else now
+        with self.lock:
+            w = self._open()
+            if scav:
+                if w:
+                    self._drop(w)
+                self._save()
+                return
+            if not w:
+                w = {"start": now, "end": None, "pmc": None}
+                self.windows.append(w)
+                del self.windows[:-MAX_WINDOWS]
+            w["pmc"] = True
+            for s in self.samples:
+                if s.get("phase") == "pending" and s.get("window") == w["start"]:
+                    s["phase"] = IN_RAID
+            self._save()
+
+    def ended(self, now: Optional[float] = None) -> bool:
+        """The raid ended. True if the kit for it was logged."""
+        now = time.time() if now is None else now
+        with self.lock:
+            w = self._open()
+            if not w:
+                return False
+            if not w.get("pmc"):
+                self._drop(w)
+                self._save()
+                return False
+            w["end"] = now
+            self._save()
+            return any(s.get("window") == w["start"] and s.get("phase") == IN_RAID for s in self.samples)
+
+    def in_raid(self) -> bool:
+        """Queued for or in a PMC raid (one not known to be a Scav raid)."""
+        with self.lock:
+            return self._open() is not None
+
+    def logged_this_raid(self) -> bool:
+        with self.lock:
+            w = self._open()
+            return bool(w) and any(s.get("window") == w["start"] for s in self.samples)
+
+    def _open(self) -> Optional[dict]:
+        w = self.windows[-1] if self.windows else None
+        return w if w and w.get("end") is None else None
+
+    def _drop(self, w: dict) -> None:
+        self.windows = [x for x in self.windows if x is not w]
+        self.samples = [s for s in self.samples if not (s.get("phase") == "pending" and s.get("window") == w["start"])]
+
+    def _drop_unconfirmed(self) -> None:
+        w = self._open()
+        if w and not w.get("pmc"):
+            self._drop(w)
+        elif w:  # a PMC raid whose end RaidReady missed (the game crashed, say)
+            w["end"] = w["start"] + 3 * 3600
+
+    def window_for(self, taken: Optional[float]) -> Optional[dict]:
+        """The raid window tarkov.dev's copy was taken in, if any."""
+        if taken is None:
+            return None
+        for w in reversed(self.windows):
+            end = w.get("end")
+            if w["start"] <= taken and (end is None or taken <= end):
+                return w
+        return None
+
+    # -- snapshots ---------------------------------------------------------
 
     def record(self, cached: Optional[dict], prices: Optional[Dict[str, float]] = None,
                kinds: Optional[Dict[str, str]] = None) -> bool:
         """Keep the kit from a profile fetch (``ProfileStore.fetch``'s result)
-        if it's new. False when it isn't: the same profile again, or a PMC
-        with nothing on (after a death)."""
+        if tarkov.dev took that copy while you were queued for or in a PMC
+        raid, and it's the first one for that raid. True when it was kept."""
         p = (cached or {}).get("profile") or {}
         kit = p.get("loadout") or {}
         if not kit.get("weapons") and not kit.get("gear"):
             return False
+        taken = _seconds(p.get("updated"))
         raids = (p.get("pmc") or {}).get("raids")
-        for w in kit.get("weapons") or []:  # kept, so the kind of kit is known even without tarkov.dev's data
-            if (kinds or {}).get(str(w.get("id"))):
-                w["kind"] = kinds[str(w["id"])]
-        sample = {
-            "time": (cached or {}).get("fetched") or time.time(),
-            "updated": p.get("updated"),
-            "raids": raids if isinstance(raids, int) else None,
-            "loadout": kit,
-            "value": kit_value(kit, prices),
-            "type": kit_type(kit, kinds),
-        }
         with self.lock:
-            last = self.samples[-1] if self.samples else None
-            if last:
-                if sample["updated"] and last.get("updated") == sample["updated"]:
-                    return False
-                if (not sample["updated"] and _signature(last["loadout"]) == _signature(kit)
-                        and last.get("raids") == sample["raids"]):
-                    return False
-            self.samples.append(sample)
+            w = self.window_for(taken)
+            if not w or any(s.get("window") == w["start"] for s in self.samples):
+                return False
+            for wp in kit.get("weapons") or []:  # kept, so the kind of kit is known even without tarkov.dev's data
+                if (kinds or {}).get(str(wp.get("id"))):
+                    wp["kind"] = kinds[str(wp["id"])]
+            self.samples.append({
+                "time": taken,
+                "updated": p.get("updated"),
+                "window": w["start"],
+                "phase": IN_RAID if w.get("pmc") else "pending",
+                "raids": raids if isinstance(raids, int) else None,
+                "loadout": kit,
+                "value": kit_value(kit, prices),
+                "type": kit_type(kit, kinds),
+            })
             del self.samples[:-MAX_SAMPLES]
             self._save()
         return True
 
     def _save(self) -> None:
-        _atomic_write(self.path, {"version": 1, "samples": self.samples})
+        _atomic_write(self.path, {"version": 2, "samples": self.samples, "windows": self.windows})
 
     def snapshot(self) -> List[dict]:
+        """The kits you brought into PMC raids (older after-raid samples left out)."""
         with self.lock:
-            return list(self.samples)
+            return [s for s in self.samples if s.get("phase") == IN_RAID]
 
 
 def _core(kit: dict, kinds: Optional[Dict[str, str]] = None) -> tuple:
@@ -333,9 +438,10 @@ def export_lines(samples: List[dict], shots: Optional[List[dict]] = None,
     out = ["## My usual kit", ""]
     if avg:
         out.append(f"_From {avg['raids']} raid{'s' if avg['raids'] != 1 else ''} ({_date(avg['first'])} to {_date(avg['last'])}). "
-                   "A raid is a snapshot of the kit on my PMC when tarkov.dev last fetched my profile. A kit only counts once "
-                   "I've worn it two raids in a row (same main weapon and armor), and each snapshot counts once even if I "
-                   "forgot to update tarkov.dev for a few raids"
+                   "Each raid is the kit I brought in, read from a copy of my profile that tarkov.dev took while I was queued "
+                   "or in that raid, so deaths count the same as extracts and loot I picked up doesn't. Raids where I didn't "
+                   "open tarkov.dev aren't in it. A kit only counts once I've brought it two raids in a row (same main weapon "
+                   "and armor)"
                    + (f"; {avg['pending']} snapshot{'s' if avg['pending'] != 1 else ''} not counted yet (worn once, or not back to back)" if avg.get("pending") else "")
                    + ". Raids are split by kind of kit (sorted automatically from what's on my PMC). When you suggest what "
                    "to bring, go by my Full kit. Bolt-action and pistol runs are usually for a quest that needs them, "

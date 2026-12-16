@@ -37,9 +37,11 @@ export function describeEvent(e) {
     case "loadout":
       return { icon: "check", kind: "good", text: "Saved a loadout screenshot", sub: e.synced ? "sending to GitHub" : "on this PC" };
     case "kit_reminder":
-      return { icon: "alert", kind: "warn", text: "Open your tarkov.dev page to update your kit", sub: "Ctrl+Alt+K in game · RaidReady checks again for 15 minutes" };
+      return { icon: "clock", text: "Log the kit you're bringing: open tarkov.dev before this raid ends", sub: "Your phone, or Ctrl+Alt+K · RaidReady checks until the raid ends" };
     case "kit_updated":
-      return { icon: "check", kind: "good", text: "Kit updated from tarkov.dev", sub: "" };
+      return { icon: "check", kind: "good", text: "Logged the kit you brought into this raid", sub: "" };
+    case "kit_missed":
+      return { icon: "info", text: "Kit not logged for that raid", sub: "tarkov.dev wasn't opened while you were in it; your usual kit just skips it" };
     case "loadout_error":
       return { icon: "alert", kind: "bad", text: "Loadout screenshot failed", sub: e.message };
     default:
@@ -70,12 +72,12 @@ export function onGameEvent(e) {
     return;
   }
   if (e.kind === "kit_reminder") {
-    toast("tarkov.dev still has your profile from before this raid. Open your page there so RaidReady can read the kit you used (Ctrl+Alt+K in game).",
+    toast("To log the kit you're bringing, open your tarkov.dev page any time before this raid ends (your phone works best). RaidReady keeps checking.",
       { kind: "warn", timeout: 30000, actionLabel: "Open tarkov.dev", action: () => api("profile/page", { method: "POST", body: {} }).catch((err) => toast(err.message, { kind: "bad" })) });
     return;
   }
   if (e.kind === "kit_updated") {
-    toast("Kit updated from your fresh tarkov.dev profile.", { kind: "good" });
+    toast("Logged the kit you brought into this raid.", { kind: "good" });
     return;
   }
   if (e.kind === "flea" && e.needed?.length) {
@@ -161,7 +163,7 @@ export function logsCard() {
           onchange: (e) => api("gamelog", { method: "POST", body: { scavMinutes: Number(e.target.value) || 0 } }).then(() => toast("Scav cooldown saved.", { kind: "good" })).catch((err) => toast(err.message, { kind: "bad" })) })),
       row("Show where you are from your screenshots", "When you press Tarkov's screenshot key in a raid, the file's name holds your position. RaidReady reads only the name of the newest one and puts a dot on the map. It never presses the key for you. Low-risk gray area: TarkovMonitor and Tarkov Market do the same.",
         toggle("", st.screenshots, (v) => api("gamelog", { method: "POST", body: { screenshots: v } }).then(() => toast(v ? "Watching " + st.screenshotFolder : "Stopped.", { kind: "good" })))),
-      row("Remind me to update my kit after each raid", "tarkov.dev only fetches a new copy of your profile when your page is opened on its site. After a PMC raid, if it still has the old copy, RaidReady says so in game and here. Ctrl+Alt+K opens the page; RaidReady keeps checking for 15 minutes, so opening it on your phone works too. Needs your tarkov.dev profile turned on.",
+      row("Remind me to log the kit I'm bringing", "Your usual kit is what you bring into PMC raids, read from a copy of your profile that tarkov.dev takes while you're queued or in the raid (so deaths count, and loot doesn't). tarkov.dev only takes a copy when your page is opened, so when you queue RaidReady reminds you to open it before the raid ends. Your phone works best; Ctrl+Alt+K opens it on the PC. Needs your tarkov.dev profile turned on.",
         toggle("", st.kitReminder !== false, (v) => api("gamelog", { method: "POST", body: { kitReminder: v } }))),
       row("Pack check when you queue", "As soon as you press Ready, shows what your pinned quests on that map need you to bring (keys, markers, items to place), while you can still back out.",
         toggle("", st.packCheck !== false, (v) => api("gamelog", { method: "POST", body: { packCheck: v } }))),
@@ -275,7 +277,8 @@ export function profileCard() {
         button("Update via tarkov.dev", openPage, { kind: "ghost small", iconName: "external", disabled: busy || !st.accountId,
           title: "Opens your page on tarkov.dev so it fetches a fresh profile, then reads it 30 seconds later (Ctrl+Alt+K in game)" })),
       h("div.muted.small", "tarkov.dev only fetches a new copy of your profile when your page is opened on its site. ",
-        "\"Update via tarkov.dev\" (or Ctrl+Alt+K in game) opens it in your browser, then reads the fresh copy 30 seconds later."),
+        "\"Update via tarkov.dev\" (or Ctrl+Alt+K in game) opens it in your browser, then reads the fresh copy 30 seconds later. ",
+        "Only a copy taken while you're queued or in a PMC raid counts toward your usual kit."),
       h("div.muted.small", st.accountId ? `Account id from the logs: ${st.accountId}` : "No account id found yet: turn on the game log reader and start Tarkov once."),
       st.error ? h("div.note.warn", { style: { marginTop: "8px" } }, icon("alert", 16), h("div", st.error)) : null,
       p ? h("div.kv-list", { style: { marginTop: "10px" } },

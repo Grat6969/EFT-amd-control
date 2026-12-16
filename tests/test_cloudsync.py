@@ -204,12 +204,20 @@ def test_profile_fetch_records_kit_and_export_has_it(web, monkeypatch):
         return {"accountId": aid, "mode": mode, "fetched": time.time(), "profile": playerprofile.summarize(raw, None, names)}
 
     monkeypatch.setattr(web.profiles, "fetch", fetch)
-    web.profile_refresh(force=True)
-    assert len(web.kits_for("regular").snapshot()) == 1
+    history = web.kits_for("regular")
+    web.profile_refresh(force=True)  # a copy taken in the stash: not counted
+    assert history.snapshot() == []
+    history.queued(now=1_799_999_900)
+    history.loaded(scav=False, now=1_799_999_950)
+    web.profile_refresh(force=True)  # tarkov.dev's copy (updated 1_800_000_000) is from this raid
+    assert len(history.snapshot()) == 1
     web.profile_refresh(force=True)  # same profile again: not counted twice
-    assert len(web.kits_for("regular").snapshot()) == 1
+    assert len(history.snapshot()) == 1
+    history.ended(now=1_800_000_050)
     text = web.advisor_text()
     assert "## My usual kit" in text and "not counted yet" in text  # worn once so far
+    history.queued(now=1_800_000_080)
+    history.loaded(scav=False, now=1_800_000_090)
     raw = profile_with_kit(raids=101, updated=1_800_000_100)  # the same kit the next raid
     web.profile_refresh(force=True)
     text = web.advisor_text()

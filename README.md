@@ -252,22 +252,21 @@ aren't sent again.
 
 ### Your usual kit and loadout screenshots
 
-Every time RaidReady reads your tarkov.dev profile (after raids, or when you press
-**Update via tarkov.dev**), it saves the kit on your PMC: each weapon with every
-attachment and the ammo loaded, plus armor (with plates), rig, helmet, headset and
-backpack. A kit only counts toward your **usual kit** (main weapon, usual build, ammo,
+Your usual kit is **what you bring into PMC raids**: each weapon with every attachment and
+the ammo loaded, plus armor (with plates), rig, helmet, headset and backpack. The game locks
+your kit when you press Ready and only writes the raid's results when it ends, so a copy of
+your profile that tarkov.dev takes while you're queued or in the raid shows exactly what you
+brought, whether you extract or die, and nothing you looted. Copies taken in your stash
+aren't counted, and each raid counts once. A kit only counts toward your **usual kit** (main weapon, usual build, ammo,
 armor, typical kit value) once you've worn it two raids in a row: the same main weapon and
-armor in back-to-back raids (a new scope, ammo or backpack is still the same kit). Each
-snapshot counts as one raid, so if you forget to update tarkov.dev for a few raids, that
-kit isn't counted several times. tarkov.dev only fetches a fresh profile when your page is opened on its
-site, so **Update via tarkov.dev** (or `Ctrl+Alt+K` in game) opens your page in your
-browser and reads the new copy 30 seconds later.
+armor in back-to-back raids (a new scope, ammo or backpack is still the same kit). A raid
+where you didn't open tarkov.dev is simply skipped.
 
-**Reminder after each raid.** When a PMC raid ends, RaidReady reads your profile. If
-tarkov.dev still has the copy from before the raid, a note pops up in game (and in the
-window) asking you to open your page: press `Ctrl+Alt+K`, or open it any time in the next
-15 minutes (your phone works too), because RaidReady keeps checking. Scav raids don't
-remind you. Turn it off under **Settings → Game logs**.
+**Reminder when you queue.** tarkov.dev only takes a fresh copy of your profile when your
+page is opened on its site. When you press Ready, a note (or a line in the pack check) asks
+you to open your page any time before the raid ends: your phone works best, or press
+`Ctrl+Alt+K` on the PC. RaidReady checks every few minutes until the raid ends and says when
+the kit is logged. Scav raids aren't counted. Turn the reminder off under **Settings → Game logs**.
 
 **Kinds of kit, sorted for you.** Each snapshot is sorted by what's on your PMC, with
 nothing to tag: **Full kit** (a gun that isn't a bolt-action, plus armor or a plate rig),
@@ -459,7 +458,7 @@ contrast emulated, no saturation). Everything else works on any PC.
 | `Ctrl+Alt+P` | Price-check the item under the mouse |
 | `Ctrl+Alt+H` | Turn hover price check on / off |
 | `Ctrl+Alt+L` | Save a screenshot of your loadout (gear screen) |
-| `Ctrl+Alt+K` | Open your tarkov.dev page, so RaidReady can read your kit after a raid |
+| `Ctrl+Alt+K` | Open your tarkov.dev page, so RaidReady can log the kit you're bringing (while queued or in a raid) |
 
 If another program already uses one of these, Windows gives it to that program; the
 **Display** page lists any that are taken.

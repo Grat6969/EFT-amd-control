@@ -424,3 +424,30 @@ def test_raid_state_follows_the_logs(web, monkeypatch):
     assert web.state()["raid"]["normalizedName"] == "woods"
     web.link.raid["since"] -= linking.RAID_MAX + 1
     assert web.state()["raid"] is None
+
+
+def test_raid_windows_follow_the_logs(web, monkeypatch):
+    """Queue, load in and leave as the logs say: the kit history opens a window
+    at Ready, confirms it for a PMC raid, drops it for a Scav raid, closes it at the end."""
+    from tarkov_display import gamelogs
+
+    monkeypatch.setattr(web, "refresh_after_raid", lambda: False)
+    monkeypatch.setattr(web, "_recheck", lambda *a, **k: None)
+    monkeypatch.setattr(web, "_in_background", lambda fn: None)
+    web.app.config.logs.profile = True
+    history = web.kits_for(web.app.config.game_mode)
+    web.link.pmc_id = "a" * 24
+    ev = lambda kind, data: web.link._on_event(gamelogs.Event(kind, "2026-12-16 20:00:00", data), False)
+
+    ev("matching", {"map": "bigmap"})
+    assert history.windows and history.windows[-1]["pmc"] is None
+    ev("raid", {"map": "bigmap", "online": True, "raidId": "AB12", "profileId": "a" * 24})
+    assert history.windows[-1]["pmc"] is True and history.in_raid()
+    ev("raid_end", {"map": "bigmap", "raidId": "AB12"})
+    assert not history.in_raid() and history.windows[-1]["end"]
+    assert any(e["kind"] == "kit_missed" for e in web.link.events)
+
+    n = len(history.windows)
+    ev("matching", {"map": "Woods"})
+    ev("raid", {"map": "Woods", "online": True, "raidId": "CD34", "profileId": "b" * 24})  # your Scav
+    assert len(history.windows) == n and not history.in_raid()

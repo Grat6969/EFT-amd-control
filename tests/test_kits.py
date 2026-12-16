@@ -75,38 +75,96 @@ def cached(**kw):
     return {"fetched": kw.pop("fetched", time.time()), "profile": pp.summarize(profile_with_kit(**kw), None, NAMES)}
 
 
-def test_history_keeps_new_profiles_only(tmp_path):
+def raid(h, start, scav=False, end=None):
+    """Queue at ``start``, load in 10 s later, end at ``end`` (if given)."""
+    h.queued(now=start)
+    h.loaded(scav, now=start + 10)
+    if end is not None:
+        return h.ended(now=end)
+
+
+def test_only_copies_taken_during_a_pmc_raid_count(tmp_path):
     h = kits.KitHistory(tmp_path / "kits_regular.json")
     prices = {"t-m4": 40000, "t-scope": 20000, "t-armor": 60000}
-    assert h.record(cached(raids=100, updated=1), prices)
-    assert not h.record(cached(raids=100, updated=1), prices)  # the same profile again
-    assert h.record(cached(raids=110, updated=2), prices)
-    naked = cached(raids=111, updated=3)
-    naked["profile"]["loadout"] = {"weapons": [], "gear": []}
-    assert not h.record(naked)  # died: nothing on the PMC
-    assert not h.record(None) and not h.record({})
+    assert not h.record(cached(raids=99, updated=50), prices)  # in the stash: what you came out with
+    raid(h, 100)
+    assert h.in_raid() and not h.logged_this_raid()
+    assert h.record(cached(raids=100, updated=120), prices)  # opened tarkov.dev mid-raid
+    assert h.logged_this_raid()
+    assert not h.record(cached(raids=100, updated=130), prices)  # once per raid
+    assert raid_end(h, 200)
+    assert not h.record(cached(raids=101, updated=250), prices)  # after the raid: loot, or nothing after a death
+    # Milliseconds work too (tarkov.dev's stamps may come that way).
+    raid(h, 300)
+    assert h.record(cached(raids=101, updated=320_000), prices)
+    h.ended(now=400)
     assert [s["value"] for s in h.snapshot()] == [120000, 120000]
-    # Saved and read back.
+    # Saved and read back, windows included.
     again = kits.KitHistory(tmp_path / "kits_regular.json")
-    assert len(again.snapshot()) == 2
+    assert len(again.snapshot()) == 2 and len(again.windows) == 2
     # A broken file starts empty instead of crashing.
     (tmp_path / "bad.json").write_text("{not json")
     assert kits.KitHistory(tmp_path / "bad.json").snapshot() == []
 
 
-def test_history_without_update_times_uses_the_kit_itself(tmp_path):
+def raid_end(h, when):
+    return h.ended(now=when)
+
+
+def test_deaths_count_because_the_kit_is_read_before_the_raid_ends(tmp_path):
     h = kits.KitHistory(tmp_path / "k.json")
-    assert h.record(cached(raids=5, updated=None))
+    raid(h, 100)
+    assert h.record(cached(raids=100, updated=150))  # the copy shows the kit you loaded in with
+    h.ended(now=200)  # you died; nothing changes what was logged
+    assert len(h.snapshot()) == 1 and h.snapshot()[0]["loadout"]["weapons"]
+
+
+def test_scav_raids_and_backed_out_queues_dont_count(tmp_path):
+    h = kits.KitHistory(tmp_path / "k.json")
+    h.queued(now=100)
+    assert h.record(cached(raids=5, updated=110))  # opened tarkov.dev while queued: held until you load in
+    assert h.snapshot() == []
+    h.queued(now=200)  # backed out and queued again: the first copy is dropped
+    assert h.samples == [] and len(h.windows) == 1
+    h.loaded(scav=True, now=210)  # a Scav raid
+    assert not h.in_raid() and h.windows == []
+    assert not h.record(cached(raids=5, updated=220))
+    # Copied while queued, then loaded into a PMC raid: counts.
+    h.queued(now=300)
+    assert h.record(cached(raids=5, updated=305))
+    h.loaded(scav=False, now=310)
+    assert len(h.snapshot()) == 1
+    assert h.ended(now=400)
+
+
+def test_copies_without_a_time_dont_count(tmp_path):
+    h = kits.KitHistory(tmp_path / "k.json")
+    raid(h, 100)
     assert not h.record(cached(raids=5, updated=None))
-    assert h.record(cached(raids=6, updated=None))
-    assert h.record(cached(raids=6, updated=None, gun="t-ak", ammo="t-545bt"))
+
+
+def test_old_after_raid_samples_are_kept_but_not_counted(tmp_path):
+    path = tmp_path / "k.json"
+    old = {"time": 1, "updated": 1, "raids": 5, "loadout": kit_of(), "value": 1, "type": "full"}
+    path.write_text(json.dumps({"version": 1, "samples": [old, dict(old, raids=6, updated=2)]}))
+    h = kits.KitHistory(path)
+    assert h.snapshot() == [] and len(h.samples) == 2
+
+
+def test_a_missed_raid_end_doesnt_leave_the_window_open(tmp_path):
+    h = kits.KitHistory(tmp_path / "k.json")
+    raid(h, 100)  # the game crashed: no end
+    h.queued(now=50_000)
+    assert h.windows[0]["end"] == 100 + 3 * 3600
 
 
 def test_history_is_capped(tmp_path, monkeypatch):
     monkeypatch.setattr(kits, "MAX_SAMPLES", 5)
     h = kits.KitHistory(tmp_path / "k.json")
     for i in range(8):
-        h.record(cached(raids=i, updated=i + 1))
+        raid(h, i * 100)
+        h.record(cached(raids=i, updated=i * 100 + 50))
+        h.ended(now=i * 100 + 90)
     assert [s["raids"] for s in h.snapshot()] == [3, 4, 5, 6, 7]
 
 
@@ -268,6 +326,7 @@ def test_bolt_and_pistol_runs_dont_change_the_usual_kit(tmp_path):
     assert "Mosin" not in text.split("### Bolt-action")[0].split("### Full kit")[1]
     # The kind is saved with new snapshots.
     h = kits.KitHistory(tmp_path / "k.json")
+    raid(h, 1_799_999_000)
     assert h.record(cached(gun="t-mosin", ammo="t-7n1"), None, kinds)
     s = h.snapshot()[0]
     assert s["type"] == "bolt" and s["loadout"]["weapons"][0]["kind"] == "bolt"
@@ -294,46 +353,60 @@ def test_weapon_kinds_from_tarkov_dev_categories(monkeypatch):
     assert kinds == {"mosin": "bolt", "glock": "pistol", "m4": "gun", "renamed": "bolt"}
 
 
-def test_reminder_after_a_pmc_raid_when_the_profile_is_stale(webapp, monkeypatch):
+def test_reminder_when_you_queue_and_checks_during_the_raid(webapp, monkeypatch):
     from tarkov_display import webapp as wa
 
     web = webapp
     web.app.config.logs.profile = True
-    monkeypatch.setattr(wa, "KIT_RECHECKS", (0.05, 0.1))
+    monkeypatch.setattr(wa, "KIT_RECHECKS", (0.05, 0.1, 0.15, 0.2))
     monkeypatch.setattr(wa.WebApp, "_in_background", staticmethod(lambda fn: fn()))
     copy = {"updated": 1}
     fetches = []
 
     def fake_refresh(force=False, quiet=False):
         fetches.append(force)
-        web.profiles._save("regular", {"accountId": "1", "fetched": time.time(),
-                                       "profile": {"updated": copy["updated"], "pmc": {"raids": 10}}})
+        result = {"accountId": "1", "fetched": time.time(),
+                  "profile": pp.summarize(profile_with_kit(updated=copy["updated"]), None, NAMES)}
+        web.profiles._save("regular", result)
+        if web.kits_for("regular").record(result):
+            web.link.events.appendleft({"kind": "kit_updated"})
         return {}
 
     monkeypatch.setattr(web, "profile_refresh", fake_refresh)
     kinds = lambda: [e["kind"] for e in web.link.events]
-    fake_refresh()  # the copy from before the raid
-    fetches.clear()
 
-    web.after_raid(scav=False)  # still the old copy: remind, then keep looking
+    web.raid_queued()  # pressed Ready: the reminder
     assert kinds()[0] == "kit_reminder"
-    copy["updated"] = 2  # you opened the page
+    web.raid_loaded(scav=False)  # loaded in: RaidReady keeps looking
+    time.sleep(0.08)
+    assert fetches and web.kits_for("regular").snapshot() == []  # tarkov.dev still has the old copy
+    copy["updated"] = time.time()  # you opened your page on your phone
     for _ in range(50):
         if "kit_updated" in kinds():
             break
         time.sleep(0.02)
-    assert kinds()[0] == "kit_updated" and len(fetches) == 2
-
-    web.link.events.clear()
-    web.after_raid(scav=True)  # a Scav raid doesn't change your PMC's kit
-    assert kinds() == []
-
-    web.link.events.clear()
-    copy["updated"] = 3
+    assert "kit_updated" in kinds() and len(web.kits_for("regular").snapshot()) == 1
+    n = len(fetches)
+    time.sleep(0.15)
+    assert len(fetches) == n  # logged: no more checks this raid
     web.after_raid(scav=False)
+    assert "kit_missed" not in kinds()
+
+    web.link.events.clear()
+    web.raid_queued(popup_shown=True)  # the pack check already said it
     assert "kit_reminder" not in kinds()
+    web.raid_loaded(scav=False)
+    web.after_raid(scav=False)  # never opened tarkov.dev this time
+    assert kinds()[0] == "kit_missed"
 
+    web.link.events.clear()
+    web.raid_queued()
+    web.raid_loaded(scav=True)  # a Scav raid: no checks, nothing missed
+    web.after_raid(scav=True)
+    assert "kit_missed" not in kinds()
+
+    web.link.events.clear()
     web.app.config.logs.kit_reminder = False
-    web.after_raid(scav=False)
+    web.raid_queued()
     assert "kit_reminder" not in kinds()
     web._kit_check += 1  # stop the last re-checks

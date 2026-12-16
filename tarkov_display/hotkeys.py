@@ -6,7 +6,7 @@ Ctrl+Alt+A     turn auto-adjust for dark areas off/on
 Ctrl+Alt+P     price-check the item under the mouse
 Ctrl+Alt+H     turn hover price check off/on
 Ctrl+Alt+L     save a screenshot of your loadout (gear screen)
-Ctrl+Alt+K     open your tarkov.dev page, so RaidReady can read your fresh kit
+Ctrl+Alt+K     open your tarkov.dev page, so RaidReady can log the kit you're bringing
 """
 
 from __future__ import annotations

@@ -132,7 +132,7 @@ class LogsConfig:
     refresh_after_raid: bool = True  # fresh prices from tarkov.dev when a raid ends
     pack_check: bool = True  # when you queue for a map, show what your raid plan needs you to bring
     profile: bool = False    # get your public profile from tarkov.dev (sends your account id there)
-    kit_reminder: bool = True  # after a PMC raid, remind you to open your tarkov.dev page if the profile is stale
+    kit_reminder: bool = True  # when you queue, remind you to open your tarkov.dev page during the raid (logs the kit you bring)
     screenshots: bool = False  # dot on the map from your own in-raid screenshots' file names
     scav_minutes: int = 0    # your Scav cooldown as the game shows it (0 = no timer)
     scav_started: float = 0.0  # when your last Scav raid started (from the logs)
