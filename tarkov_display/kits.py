@@ -6,9 +6,9 @@ Two sources feed it:
   tarkov.dev (after each raid, or when you press the button), the kit on your
   PMC, attachments and all, is saved here. tarkov.dev only fetches a fresh
   profile when someone opens your page on its site, so a new snapshot is
-  only kept when the profile actually changed. Each snapshot counts for the
-  raids you played since the one before it (from your raid count), so a kit
-  you ran for 30 raids weighs more than one you tried once.
+  only kept when the profile actually changed. A kit only counts once
+  you've worn it two raids in a row, and each snapshot counts as one raid,
+  however many raids went by before tarkov.dev was updated (see ``weights``).
 * **Loadout screenshots** (Ctrl+Alt+L): a picture of your gear screen, kept
   as a JPEG with the time and, once you load in, the raid's map. RaidReady
   doesn't read the pictures; Claude does, when you ask (see cloudsync.py).
@@ -39,7 +39,6 @@ from .playerprofile import SLOT_NAMES
 log = logging.getLogger(__name__)
 
 MAX_SAMPLES = 1000      # about 2 MB of history at most
-MAX_GAP_RAIDS = 300     # a jump bigger than this is a wipe or a new account, not raids played
 SHOT_RAID_WINDOW = 45 * 60  # a screenshot this long before loading in belongs to that raid
 SHOT_NAME = re.compile(r"^loadout_\d{4}-\d{2}-\d{2}_\d{6}(?:_\d+)?\.(?:jpg|png)$")
 
@@ -138,19 +137,36 @@ class KitHistory:
             return list(self.samples)
 
 
-def weights(samples: List[dict]) -> List[int]:
-    """How many raids each snapshot stands for: the raids played since the
-    snapshot before it (at least 1)."""
-    out, before = [], None
-    for s in samples:
-        raids = s.get("raids")
-        w = 1
-        if isinstance(raids, int) and isinstance(before, int) and 0 < raids - before <= MAX_GAP_RAIDS:
-            w = raids - before
-        out.append(w)
-        if isinstance(raids, int):
-            before = raids
-    return out
+def _core(kit: dict, kinds: Optional[Dict[str, str]] = None) -> tuple:
+    """What makes a kit "the same kit": its kind, main weapon and body armor.
+    Swapping ammo, a scope or a backpack doesn't make it a different kit."""
+    main = _main_weapon(kit)
+    gear = {g.get("slot"): g for g in kit.get("gear") or []}
+    armor = gear.get("ArmorVest")
+    rig = gear.get("TacticalVest")
+    if not armor and rig and any(PLATE_SLOT.search(str(p.get("slot") or "")) for p in rig.get("parts") or []):
+        armor = rig
+    return (kit_type(kit, kinds), main.get("id") if main else None, armor.get("id") if armor else None)
+
+
+def _back_to_back(a: dict, b: dict, kinds: Optional[Dict[str, str]]) -> bool:
+    """The same kit in two raids in a row (raid counts one apart; when a
+    count is missing, two snapshots in a row)."""
+    if _core(a.get("loadout") or {}, kinds) != _core(b.get("loadout") or {}, kinds):
+        return False
+    ra, rb = a.get("raids"), b.get("raids")
+    return rb - ra == 1 if isinstance(ra, int) and isinstance(rb, int) else True
+
+
+def weights(samples: List[dict], kinds: Optional[Dict[str, str]] = None) -> List[int]:
+    """1 for a snapshot that counts, 0 for one that doesn't. A kit counts
+    only once you've worn it two raids in a row: a snapshot counts when the
+    one before or after it is the same kit, one raid apart. Each counts as
+    one raid, however many raids went by without tarkov.dev being updated,
+    so a forgotten update is never counted several times."""
+    n = len(samples)
+    pair = [_back_to_back(samples[i], samples[i + 1], kinds) for i in range(n - 1)]
+    return [1 if (i > 0 and pair[i - 1]) or (i < n - 1 and pair[i]) else 0 for i in range(n)]
 
 
 def _share(counter: Counter, total: int, top: int = 3) -> List[dict]:
@@ -231,7 +247,7 @@ def _summary(pairs: List[tuple], total: int) -> dict:
         for slot in ("ArmorVest", "TacticalVest", "Headwear", "Earpiece", "Backpack"):
             slots.setdefault(slot, Counter())[worn.get(slot) or "none"] += w
         if isinstance(s.get("value"), (int, float)):
-            values.extend([int(s["value"])] * min(w, 50))
+            values.extend([int(s["value"])] * w)
     weapons = []
     for name, n in primary.most_common(3):
         build = builds.get(name)
@@ -254,10 +270,17 @@ def average(samples: List[dict], kinds: Optional[Dict[str, str]] = None) -> Opti
     value are your full kit's (or, with no full-kit raids yet, all of them)."""
     if not samples:
         return None
-    ws = weights(samples)
+    ws = weights(samples, kinds)
     total = sum(ws)
+    pending = len(samples) - total
+    if not total:
+        return {"snapshots": len(samples), "raids": 0, "pending": pending,
+                "first": samples[0].get("time"), "last": samples[-1].get("time"),
+                "usualType": None, "weapons": [], "gear": {}, "value": None, "types": []}
     groups: Dict[str, List[tuple]] = {}
     for s, w in zip(samples, ws):
+        if not w:
+            continue
         groups.setdefault(kit_type(s.get("loadout") or {}, kinds), []).append((s, w))
     types = []
     for t in KIT_TYPES:
@@ -269,9 +292,9 @@ def average(samples: List[dict], kinds: Optional[Dict[str, str]] = None) -> Opti
                       "share": round(raids / total, 2), **_summary(pairs, raids)})
     types.sort(key=lambda x: (x["type"] != "full", -x["raids"]))
     usual = next((x for x in types if x["type"] == "full"), None)
-    base = usual or _summary(list(zip(samples, ws)), total)
+    base = usual or _summary([(s, w) for s, w in zip(samples, ws) if w], total)
     return {
-        "snapshots": len(samples), "raids": total,
+        "snapshots": len(samples), "raids": total, "pending": pending,
         "first": samples[0].get("time"), "last": samples[-1].get("time"),
         "usualType": "full" if usual else None,
         "weapons": base["weapons"], "gear": base["gear"], "value": base["value"],
@@ -309,10 +332,12 @@ def export_lines(samples: List[dict], shots: Optional[List[dict]] = None,
         return []
     out = ["## My usual kit", ""]
     if avg:
-        out.append(f"_From {avg['snapshots']} profile snapshot{'s' if avg['snapshots'] != 1 else ''} covering about "
-                   f"{avg['raids']} raid{'s' if avg['raids'] != 1 else ''} ({_date(avg['first'])} to {_date(avg['last'])}). "
-                   "A snapshot is the kit on my PMC when tarkov.dev last fetched my profile, so it's an estimate. "
-                   "Raids are split by kind of kit (sorted automatically from what's on my PMC). When you suggest what "
+        out.append(f"_From {avg['raids']} raid{'s' if avg['raids'] != 1 else ''} ({_date(avg['first'])} to {_date(avg['last'])}). "
+                   "A raid is a snapshot of the kit on my PMC when tarkov.dev last fetched my profile. A kit only counts once "
+                   "I've worn it two raids in a row (same main weapon and armor), and each snapshot counts once even if I "
+                   "forgot to update tarkov.dev for a few raids"
+                   + (f"; {avg['pending']} snapshot{'s' if avg['pending'] != 1 else ''} not counted yet (worn once, or not back to back)" if avg.get("pending") else "")
+                   + ". Raids are split by kind of kit (sorted automatically from what's on my PMC). When you suggest what "
                    "to bring, go by my Full kit. Bolt-action and pistol runs are usually for a quest that needs them, "
                    "so don't treat them as what I like to run, and don't suggest a bolt-action unless a quest needs one._")
         for t in avg["types"]:

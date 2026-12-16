@@ -209,6 +209,10 @@ def test_profile_fetch_records_kit_and_export_has_it(web, monkeypatch):
     web.profile_refresh(force=True)  # same profile again: not counted twice
     assert len(web.kits_for("regular").snapshot()) == 1
     text = web.advisor_text()
+    assert "## My usual kit" in text and "not counted yet" in text  # worn once so far
+    raw = profile_with_kit(raids=101, updated=1_800_000_100)  # the same kit the next raid
+    web.profile_refresh(force=True)
+    text = web.advisor_text()
     assert "## My usual kit" in text and "M4A1" in text
     assert web.kits_state()["average"]["weapons"][0]["name"] == "M4A1"
 

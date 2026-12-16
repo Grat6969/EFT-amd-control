@@ -255,9 +255,11 @@ aren't sent again.
 Every time RaidReady reads your tarkov.dev profile (after raids, or when you press
 **Update via tarkov.dev**), it saves the kit on your PMC: each weapon with every
 attachment and the ammo loaded, plus armor (with plates), rig, helmet, headset and
-backpack. Each snapshot counts for the raids you played since the one before it, so the
-**usual kit** (main weapon, usual build, ammo, armor, typical kit value) reflects what you
-actually run. tarkov.dev only fetches a fresh profile when your page is opened on its
+backpack. A kit only counts toward your **usual kit** (main weapon, usual build, ammo,
+armor, typical kit value) once you've worn it two raids in a row: the same main weapon and
+armor in back-to-back raids (a new scope, ammo or backpack is still the same kit). Each
+snapshot counts as one raid, so if you forget to update tarkov.dev for a few raids, that
+kit isn't counted several times. tarkov.dev only fetches a fresh profile when your page is opened on its
 site, so **Update via tarkov.dev** (or `Ctrl+Alt+K` in game) opens your page in your
 browser and reads the new copy 30 seconds later.
 

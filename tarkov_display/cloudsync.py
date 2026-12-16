@@ -53,7 +53,9 @@ read these first:
   instructions at its top.
 - `kit-history.json`: every snapshot of the kit on my PMC (weapons with all
   attachments and ammo, armor, rig, helmet), with my raid count at the time
-  and the kind of kit (`type`: full, light, bolt, pistol, other). Base what I
+  and the kind of kit (`type`: full, light, bolt, pistol, other). A kit only
+  counts once I've worn it two raids in a row (raid counts one apart), and
+  each snapshot counts as one raid. Base what I
   should bring on my full kits; bolt-action and pistol runs are usually for a
   quest, not what I like to run.
 - `loadouts/`: screenshots of my gear screen, saved with Ctrl+Alt+L.

@@ -110,29 +110,50 @@ def test_history_is_capped(tmp_path, monkeypatch):
     assert [s["raids"] for s in h.snapshot()] == [3, 4, 5, 6, 7]
 
 
-def test_weights_follow_raids_played():
-    samples = [{"raids": 100}, {"raids": 130}, {"raids": 131}, {"raids": None}, {"raids": 140}, {"raids": 5}, {"raids": 900}]
-    # 1st: 1; +30; +1; unknown: 1; +9 since 131; wipe (went down): 1; jump of 895: 1
-    assert kits.weights(samples) == [1, 30, 1, 1, 9, 1, 1]
+def snap(raids, **kw):
+    return {"time": raids, "raids": raids, "loadout": kit_of(**kw)}
 
 
-def test_average_weights_by_raids():
-    s1 = {"time": 1, "raids": 100, "value": 100000, "loadout": pp.loadout(profile_with_kit(gun="t-ak", ammo="t-545bt"), NAMES)}
-    s2 = {"time": 2, "raids": 130, "value": 300000, "loadout": pp.loadout(profile_with_kit(ammo="t-m995"), NAMES)}
-    s3 = {"time": 3, "raids": 131, "value": 200000, "loadout": pp.loadout(profile_with_kit(), NAMES)}
-    avg = kits.average([s1, s2, s3])
-    assert avg["raids"] == 32 and avg["snapshots"] == 3
+def test_a_kit_counts_once_worn_two_raids_in_a_row():
+    m4, ak = {}, {"gun": "t-ak", "ammo": "t-545bt"}
+    samples = [snap(100, **m4),   # worn once, then a different kit: not counted
+               snap(101, **ak), snap(102, **ak),  # two raids in a row: both count
+               snap(110, **ak),   # same kit, but 8 raids later (tarkov.dev not updated): not back to back
+               snap(111, **ak),   # ...until the next raid confirms it
+               snap(112, **m4)]   # new kit, worn once so far
+    assert kits.weights(samples) == [0, 1, 1, 1, 1, 0]
+    # A different scope or ammo is still the same kit; different armor isn't.
+    assert kits.weights([snap(5), snap(6, ammo="t-m995")]) == [1, 1]
+    assert kits.weights([snap(5), snap(6, armor=False)]) == [0, 0]
+    # Without raid counts, two snapshots in a row.
+    assert kits.weights([dict(snap(1), raids=None), dict(snap(1), raids=None)]) == [1, 1]
+    assert kits.weights([]) == [] and kits.weights([snap(1)]) == [0]
+
+
+def test_average_counts_each_raid_once():
+    s1 = dict(snap(100, gun="t-ak", ammo="t-545bt"), value=100000)
+    s2 = dict(snap(101, gun="t-ak", ammo="t-545bt"), value=100000)
+    s3 = dict(snap(130, ammo="t-m995"), value=300000)  # forgot to update for 29 raids: still one raid
+    s4 = dict(snap(131), value=200000)
+    s5 = dict(snap(132), value=200000)
+    avg = kits.average([s1, s2, s3, s4, s5])
+    assert avg["raids"] == 5 and avg["snapshots"] == 5 and avg["pending"] == 0
     m4, ak = avg["weapons"]
-    assert (m4["name"], m4["share"]) == ("M4A1", 0.97) and ak["name"] == "AK-74N"
+    assert (m4["name"], m4["share"]) == ("M4A1", 0.6) and (ak["name"], ak["share"]) == ("AK-74N", 0.4)
     assert m4["build"] == ["EOTech EXPS3", "SureFire Muzzle Brake", "PMAG 30"]
-    assert m4["ammo"][0] == {"name": "5.56x45mm M995", "share": 0.97}
+    assert m4["ammo"][0] == {"name": "5.56x45mm M855A1", "share": 0.67}
     assert avg["gear"]["ArmorVest"][0] == {"name": "Korund-VM", "share": 1.0}
     assert avg["gear"]["Backpack"][0]["name"] == "none"
-    assert avg["value"]["median"] == 300000 and avg["value"]["low"] == 100000
+    assert avg["value"]["median"] == 200000 and avg["value"]["low"] == 100000
     assert kits.average([]) is None
-    text = "\n".join(kits.export_lines([s1, s2, s3]))
-    assert "Main weapon: M4A1 (97% of these raids)" in text and "Usual build" in text and "about 32 raids" in text
+    text = "\n".join(kits.export_lines([s1, s2, s3, s4, s5]))
+    assert "Main weapon: M4A1 (60% of these raids)" in text and "Usual build" in text and "From 5 raids" in text
+    assert "two raids in a row" in text
     assert kits.export_lines([], []) == []
+    # Worn once: nothing to average yet, and the export says so.
+    once = kits.average([s3])
+    assert once["raids"] == 0 and once["pending"] == 1 and once["types"] == []
+    assert "1 snapshot not counted yet" in "\n".join(kits.export_lines([s3]))
 
 
 def test_loadout_shots_keep_prune_and_attach(tmp_path):
@@ -229,34 +250,32 @@ def test_kit_types_are_worked_out_from_the_kit():
 
 def test_bolt_and_pistol_runs_dont_change_the_usual_kit(tmp_path):
     kinds = {"t-mosin": "bolt", "t-pistol": "pistol", "t-m4": "gun"}
-    full = {"time": 1, "raids": 100, "value": 300000, "loadout": kit_of()}
-    bolt = {"time": 2, "raids": 140, "value": 90000, "loadout": kit_of(gun="t-mosin", ammo="t-7n1")}  # 40 raids of Mosin
-    full2 = {"time": 3, "raids": 150, "value": 320000, "loadout": kit_of()}
-    pistol = {"time": 4, "raids": 152, "value": 20000, "loadout": kit_of(primary=False, armor=False)}
-    avg = kits.average([full, bolt, full2, pistol], kinds)
+    mosin = {"gun": "t-mosin", "ammo": "t-7n1"}
+    pistol = {"primary": False, "armor": False}
+    samples = [snap(100), snap(101), snap(102),
+               snap(103, **mosin), snap(104, **mosin), snap(105, **mosin), snap(106, **mosin),
+               snap(107, **pistol), snap(108, **pistol)]
+    avg = kits.average(samples, kinds)
     assert avg["usualType"] == "full"
     assert [w["name"] for w in avg["weapons"]] == ["M4A1"]  # the Mosin isn't in your usual kit
-    assert avg["value"]["median"] == 320000
     by = {t["type"]: t for t in avg["types"]}
-    assert avg["types"][0]["type"] == "full" and by["full"]["raids"] == 11
-    assert by["bolt"]["raids"] == 40 and by["bolt"]["weapons"][0]["name"].startswith("Mosin")
+    assert avg["types"][0]["type"] == "full" and by["full"]["raids"] == 3
+    assert by["bolt"]["raids"] == 4 and by["bolt"]["weapons"][0]["name"].startswith("Mosin")
     assert by["pistol"]["weapons"][0]["name"] == "Glock 17"
-    text = "\n".join(kits.export_lines([full, bolt, full2, pistol], [], kinds))
-    assert "### Full kit: 21% of raids (11)" in text and "### Bolt-action runs: 75% of raids (40)" in text
+    text = "\n".join(kits.export_lines(samples, [], kinds))
+    assert "### Full kit: 33% of raids (3)" in text and "### Bolt-action runs: 44% of raids (4)" in text
     assert "go by my Full kit" in text and "### Pistol runs" in text
-    full_part = text.split("### Bolt-action")[0]
-    assert "Mosin" not in full_part.split("### Full kit")[1]
+    assert "Mosin" not in text.split("### Bolt-action")[0].split("### Full kit")[1]
     # The kind is saved with new snapshots.
     h = kits.KitHistory(tmp_path / "k.json")
-    c = cached(gun="t-mosin", ammo="t-7n1")
-    assert h.record(c, None, kinds)
+    assert h.record(cached(gun="t-mosin", ammo="t-7n1"), None, kinds)
     s = h.snapshot()[0]
     assert s["type"] == "bolt" and s["loadout"]["weapons"][0]["kind"] == "bolt"
 
 
 def test_only_bolt_runs_still_show_something():
-    bolt = {"time": 2, "raids": 140, "loadout": kit_of(gun="t-mosin", ammo="t-7n1")}
-    avg = kits.average([bolt], {"t-mosin": "bolt"})
+    mosin = {"gun": "t-mosin", "ammo": "t-7n1"}
+    avg = kits.average([snap(140, **mosin), snap(141, **mosin)], {"t-mosin": "bolt"})
     assert avg["usualType"] is None and avg["weapons"][0]["name"].startswith("Mosin")
 
 
