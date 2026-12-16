@@ -682,6 +682,34 @@ def price_list(client: TarkovClient, max_age: float = 300) -> List[dict]:
     return out
 
 
+# BSG's item categories for guns (tarkov.dev keeps every parent category in
+# an item's "categories"). Names are checked too, in case an id changes.
+BOLT_CATEGORIES = {"5447b6254bdc2dc3278b4568"}  # "Sniper rifle" in BSG's data, "Bolt-action rifle" on tarkov.dev
+PISTOL_CATEGORIES = {"5447b5cf4bdc2d65278b4567", "617f1ef5e8b54b0998387733"}  # pistols, revolvers
+WEAPON_CATEGORY = "5422acb9af1c889c16000029"
+BOLT_NAMES = ("bolt-action rifle", "sniper rifle")
+PISTOL_NAMES = ("handgun", "pistol", "revolver")
+
+
+def weapon_kinds(client: TarkovClient, max_age: float = 6 * 3600) -> Dict[str, str]:
+    """{item id: "bolt" | "pistol" | "gun"} for every gun (see kits.kit_type)."""
+    data = Source(client).item_file(max_age=max_age)
+    names = {cid: str(name or "").lower() for cid, name in (data.get("categories") or {}).items()}
+    out: Dict[str, str] = {}
+    for iid, rec in (data.get("items") or {}).items():
+        cats = set(rec.get("categories") or [])
+        cat_names = {names.get(c, "") for c in cats}
+        if "gun" not in (rec.get("types") or []) and WEAPON_CATEGORY not in cats:
+            continue
+        if cats & BOLT_CATEGORIES or cat_names & set(BOLT_NAMES):
+            out[iid] = "bolt"
+        elif cats & PISTOL_CATEGORIES or cat_names & set(PISTOL_NAMES):
+            out[iid] = "pistol"
+        else:
+            out[iid] = "gun"
+    return out
+
+
 def _mentions(lists: Iterable[Iterable[dict]], item_id: str) -> bool:
     return any((entry.get("item") or {}).get("id") == item_id for entries in lists for entry in entries or [])
 

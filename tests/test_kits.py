@@ -131,7 +131,7 @@ def test_average_weights_by_raids():
     assert avg["value"]["median"] == 300000 and avg["value"]["low"] == 100000
     assert kits.average([]) is None
     text = "\n".join(kits.export_lines([s1, s2, s3]))
-    assert "Main weapon: M4A1 (97% of raids)" in text and "Usual build" in text and "about 32 raids" in text
+    assert "Main weapon: M4A1 (97% of these raids)" in text and "Usual build" in text and "about 32 raids" in text
     assert kits.export_lines([], []) == []
 
 
@@ -187,3 +187,134 @@ def test_encode_falls_back_to_png_off_windows(monkeypatch):
     monkeypatch.setattr(loadoutshot, "encode_jpeg", broken)
     data, ext = loadoutshot.encode(bytes([1, 2, 3, 0]) * 4, 2, 2)
     assert ext == "png" and data.startswith(b"\x89PNG")
+
+
+# -- kinds of kit -------------------------------------------------------------------------
+
+KIND_NAMES = dict(NAMES, **{"t-mosin": "Mosin bolt-action sniper rifle", "t-sv98": "SV-98 sniper rifle",
+                            "t-7n1": "7.62x54mm R 7N1", "t-plate-rig": "Plate carrier rig"})
+
+
+def kit_of(gun="t-m4", ammo="t-m855a1", armor=True, primary=True, second=None, plate_rig=False):
+    raw = profile_with_kit(gun=gun, ammo=ammo)
+    items = raw["equipment"]["Items"]
+    if not armor:
+        items[:] = [i for i in items if i["_id"] not in ("a", "a-plate", "a-soft")]
+    if not primary:
+        items[:] = [i for i in items if not i["_id"].startswith("w")]
+    if second:
+        items.append({"_id": "w2", "_tpl": second, "parentId": "eq", "slotId": "SecondPrimaryWeapon"})
+    if plate_rig:
+        items.append({"_id": "rig-plate", "_tpl": "t-plate", "parentId": "rig", "slotId": "Front_plate"})
+    return pp.loadout(raw, KIND_NAMES)
+
+
+def test_kit_types_are_worked_out_from_the_kit():
+    kinds = {"t-mosin": "bolt", "t-pistol": "pistol", "t-m4": "gun", "t-ak": "gun"}
+    assert kits.kit_type(kit_of(), kinds) == "full"
+    assert kits.kit_type(kit_of(armor=False), kinds) == "light"
+    assert kits.kit_type(kit_of(armor=False, plate_rig=True), kinds) == "full"  # an armored rig counts as armor
+    assert kits.kit_type(kit_of(gun="t-mosin", ammo="t-7n1"), kinds) == "bolt"
+    assert kits.kit_type(kit_of(second="t-mosin"), kinds) == "bolt"  # an AR plus a bolt-action for a quest
+    assert kits.kit_type(kit_of(primary=False), kinds) == "pistol"
+    assert kits.kit_type({"weapons": [], "gear": [{"slot": "Backpack", "name": "x"}]}, kinds) == "other"
+    # Without tarkov.dev's categories: bolt-actions by name.
+    assert kits.kit_type(kit_of(gun="t-sv98", ammo="t-7n1"), None) == "bolt"
+    assert kits.kit_type(kit_of(), None) == "full"
+    # A kind saved with the snapshot is used when the categories aren't loaded.
+    k = kit_of(gun="t-unknown")
+    k["weapons"][0]["kind"] = "bolt"
+    assert kits.kit_type(k, None) == "bolt"
+
+
+def test_bolt_and_pistol_runs_dont_change_the_usual_kit(tmp_path):
+    kinds = {"t-mosin": "bolt", "t-pistol": "pistol", "t-m4": "gun"}
+    full = {"time": 1, "raids": 100, "value": 300000, "loadout": kit_of()}
+    bolt = {"time": 2, "raids": 140, "value": 90000, "loadout": kit_of(gun="t-mosin", ammo="t-7n1")}  # 40 raids of Mosin
+    full2 = {"time": 3, "raids": 150, "value": 320000, "loadout": kit_of()}
+    pistol = {"time": 4, "raids": 152, "value": 20000, "loadout": kit_of(primary=False, armor=False)}
+    avg = kits.average([full, bolt, full2, pistol], kinds)
+    assert avg["usualType"] == "full"
+    assert [w["name"] for w in avg["weapons"]] == ["M4A1"]  # the Mosin isn't in your usual kit
+    assert avg["value"]["median"] == 320000
+    by = {t["type"]: t for t in avg["types"]}
+    assert avg["types"][0]["type"] == "full" and by["full"]["raids"] == 11
+    assert by["bolt"]["raids"] == 40 and by["bolt"]["weapons"][0]["name"].startswith("Mosin")
+    assert by["pistol"]["weapons"][0]["name"] == "Glock 17"
+    text = "\n".join(kits.export_lines([full, bolt, full2, pistol], [], kinds))
+    assert "### Full kit: 21% of raids (11)" in text and "### Bolt-action runs: 75% of raids (40)" in text
+    assert "go by my Full kit" in text and "### Pistol runs" in text
+    full_part = text.split("### Bolt-action")[0]
+    assert "Mosin" not in full_part.split("### Full kit")[1]
+    # The kind is saved with new snapshots.
+    h = kits.KitHistory(tmp_path / "k.json")
+    c = cached(gun="t-mosin", ammo="t-7n1")
+    assert h.record(c, None, kinds)
+    s = h.snapshot()[0]
+    assert s["type"] == "bolt" and s["loadout"]["weapons"][0]["kind"] == "bolt"
+
+
+def test_only_bolt_runs_still_show_something():
+    bolt = {"time": 2, "raids": 140, "loadout": kit_of(gun="t-mosin", ammo="t-7n1")}
+    avg = kits.average([bolt], {"t-mosin": "bolt"})
+    assert avg["usualType"] is None and avg["weapons"][0]["name"].startswith("Mosin")
+
+
+def test_weapon_kinds_from_tarkov_dev_categories(monkeypatch):
+    from tarkov_display import staticapi
+
+    data = {"items": {
+        "mosin": {"types": ["gun"], "categories": ["5447b6254bdc2dc3278b4568", staticapi.WEAPON_CATEGORY]},
+        "glock": {"types": ["gun"], "categories": ["5447b5cf4bdc2d65278b4567", staticapi.WEAPON_CATEGORY]},
+        "m4": {"types": ["gun"], "categories": ["5447b5f14bdc2d61278b4567", staticapi.WEAPON_CATEGORY]},
+        "renamed": {"types": ["gun"], "categories": ["new-cat"]},
+        "ledx": {"types": ["barter"], "categories": ["cat-meds"]},
+    }, "categories": {"new-cat": "Bolt-action rifle"}}
+    monkeypatch.setattr(staticapi.Source, "item_file", lambda self, max_age=0: data)
+    kinds = staticapi.weapon_kinds(object.__new__(type("C", (), {"game_mode": "regular"})))
+    assert kinds == {"mosin": "bolt", "glock": "pistol", "m4": "gun", "renamed": "bolt"}
+
+
+def test_reminder_after_a_pmc_raid_when_the_profile_is_stale(webapp, monkeypatch):
+    from tarkov_display import webapp as wa
+
+    web = webapp
+    web.app.config.logs.profile = True
+    monkeypatch.setattr(wa, "KIT_RECHECKS", (0.05, 0.1))
+    monkeypatch.setattr(wa.WebApp, "_in_background", staticmethod(lambda fn: fn()))
+    copy = {"updated": 1}
+    fetches = []
+
+    def fake_refresh(force=False, quiet=False):
+        fetches.append(force)
+        web.profiles._save("regular", {"accountId": "1", "fetched": time.time(),
+                                       "profile": {"updated": copy["updated"], "pmc": {"raids": 10}}})
+        return {}
+
+    monkeypatch.setattr(web, "profile_refresh", fake_refresh)
+    kinds = lambda: [e["kind"] for e in web.link.events]
+    fake_refresh()  # the copy from before the raid
+    fetches.clear()
+
+    web.after_raid(scav=False)  # still the old copy: remind, then keep looking
+    assert kinds()[0] == "kit_reminder"
+    copy["updated"] = 2  # you opened the page
+    for _ in range(50):
+        if "kit_updated" in kinds():
+            break
+        time.sleep(0.02)
+    assert kinds()[0] == "kit_updated" and len(fetches) == 2
+
+    web.link.events.clear()
+    web.after_raid(scav=True)  # a Scav raid doesn't change your PMC's kit
+    assert kinds() == []
+
+    web.link.events.clear()
+    copy["updated"] = 3
+    web.after_raid(scav=False)
+    assert "kit_reminder" not in kinds()
+
+    web.app.config.logs.kit_reminder = False
+    web.after_raid(scav=False)
+    assert "kit_reminder" not in kinds()
+    web._kit_check += 1  # stop the last re-checks

@@ -170,6 +170,7 @@ class GameLink:
         return {
             "enabled": logs.enabled, "path": logs.path, "autoMap": logs.auto_map,
             "refreshAfterRaid": logs.refresh_after_raid, "packCheck": logs.pack_check,
+            "kitReminder": logs.kit_reminder,
             "scavMinutes": logs.scav_minutes, "scavStarted": logs.scav_started or None,
             "screenshots": logs.screenshots, "screenshotFolder": str(screenshots.default_folder()),
             "folder": str(found) if found else None,
@@ -200,6 +201,8 @@ class GameLink:
             logs.refresh_after_raid = bool(body["refreshAfterRaid"])
         if "packCheck" in body:
             logs.pack_check = bool(body["packCheck"])
+        if "kitReminder" in body:
+            logs.kit_reminder = bool(body["kitReminder"])
         if "screenshots" in body:
             logs.screenshots, restart = bool(body["screenshots"]), True
         if "scavMinutes" in body:
@@ -297,13 +300,15 @@ class GameLink:
                     payload.update(name=m["name"], normalizedName=m["normalizedName"], mapId=m.get("id"))
                     break
             payload["autoMap"] = self.cfg.logs.auto_map
-            self.raid = ({k: payload.get(k) for k in ("map", "name", "normalizedName", "mapId", "raidId", "time")}
+            was_scav = bool((self.raid or {}).get("scav"))
+            self.raid = ({k: payload.get(k) for k in ("map", "name", "normalizedName", "mapId", "raidId", "time", "scav")}
                          if ev.kind == "raid" else None)
             if self.raid is not None:
                 self.raid["since"] = time.time()
             if ev.kind == "raid_end" and self.cfg.logs.refresh_after_raid:
                 payload["refreshed"] = self.web.refresh_after_raid() or None
             if ev.kind == "raid_end" and not repeat:
+                self.web.after_raid(scav=was_scav)  # your profile and kit (and a reminder to update them)
                 # Later than the rest: the profile (and its kit) is fetched first.
                 self._sync("raid ended", 120)
             if ev.kind == "raid" and not payload.get("scav"):

@@ -36,6 +36,10 @@ export function describeEvent(e) {
       return { icon: "alert", kind: "bad", text: "TarkovTracker update failed", sub: e.message };
     case "loadout":
       return { icon: "check", kind: "good", text: "Saved a loadout screenshot", sub: e.synced ? "sending to GitHub" : "on this PC" };
+    case "kit_reminder":
+      return { icon: "alert", kind: "warn", text: "Open your tarkov.dev page to update your kit", sub: "Ctrl+Alt+K in game · RaidReady checks again for 15 minutes" };
+    case "kit_updated":
+      return { icon: "check", kind: "good", text: "Kit updated from tarkov.dev", sub: "" };
     case "loadout_error":
       return { icon: "alert", kind: "bad", text: "Loadout screenshot failed", sub: e.message };
     default:
@@ -63,6 +67,15 @@ export function onGameEvent(e) {
       const lines = e.kit.lines?.length ? e.kit.lines.join(" · ") : "nothing special to bring";
       toast(`Pack check for ${e.name}: ${lines}`, { timeout: 20000, actionLabel: "Raid plan", action: () => { location.hash = "#/raid"; } });
     }
+    return;
+  }
+  if (e.kind === "kit_reminder") {
+    toast("tarkov.dev still has your profile from before this raid. Open your page there so RaidReady can read the kit you used (Ctrl+Alt+K in game).",
+      { kind: "warn", timeout: 30000, actionLabel: "Open tarkov.dev", action: () => api("profile/page", { method: "POST", body: {} }).catch((err) => toast(err.message, { kind: "bad" })) });
+    return;
+  }
+  if (e.kind === "kit_updated") {
+    toast("Kit updated from your fresh tarkov.dev profile.", { kind: "good" });
     return;
   }
   if (e.kind === "flea" && e.needed?.length) {
@@ -148,6 +161,8 @@ export function logsCard() {
           onchange: (e) => api("gamelog", { method: "POST", body: { scavMinutes: Number(e.target.value) || 0 } }).then(() => toast("Scav cooldown saved.", { kind: "good" })).catch((err) => toast(err.message, { kind: "bad" })) })),
       row("Show where you are from your screenshots", "When you press Tarkov's screenshot key in a raid, the file's name holds your position. RaidReady reads only the name of the newest one and puts a dot on the map. It never presses the key for you. Low-risk gray area: TarkovMonitor and Tarkov Market do the same.",
         toggle("", st.screenshots, (v) => api("gamelog", { method: "POST", body: { screenshots: v } }).then(() => toast(v ? "Watching " + st.screenshotFolder : "Stopped.", { kind: "good" })))),
+      row("Remind me to update my kit after each raid", "tarkov.dev only fetches a new copy of your profile when your page is opened on its site. After a PMC raid, if it still has the old copy, RaidReady says so in game and here. Ctrl+Alt+K opens the page; RaidReady keeps checking for 15 minutes, so opening it on your phone works too. Needs your tarkov.dev profile turned on.",
+        toggle("", st.kitReminder !== false, (v) => api("gamelog", { method: "POST", body: { kitReminder: v } }))),
       row("Pack check when you queue", "As soon as you press Ready, shows what your pinned quests on that map need you to bring (keys, markers, items to place), while you can still back out.",
         toggle("", st.packCheck !== false, (v) => api("gamelog", { method: "POST", body: { packCheck: v } }))),
       row("Quests from old logs", "Tarkov keeps logs of earlier sessions. Finds quests you finished in them (and every quest before those).",
@@ -258,9 +273,9 @@ export function profileCard() {
         }),
         button(busy ? "Getting it…" : "Get it now", refresh, { kind: "small", iconName: "refresh", disabled: busy || !st.accountId }),
         button("Update via tarkov.dev", openPage, { kind: "ghost small", iconName: "external", disabled: busy || !st.accountId,
-          title: "Opens your page on tarkov.dev so it fetches a fresh profile, then reads it 30 seconds later" })),
+          title: "Opens your page on tarkov.dev so it fetches a fresh profile, then reads it 30 seconds later (Ctrl+Alt+K in game)" })),
       h("div.muted.small", "tarkov.dev only fetches a new copy of your profile when your page is opened on its site. ",
-        "\"Update via tarkov.dev\" opens it in your browser, then reads the fresh copy 30 seconds later."),
+        "\"Update via tarkov.dev\" (or Ctrl+Alt+K in game) opens it in your browser, then reads the fresh copy 30 seconds later."),
       h("div.muted.small", st.accountId ? `Account id from the logs: ${st.accountId}` : "No account id found yet: turn on the game log reader and start Tarkov once."),
       st.error ? h("div.note.warn", { style: { marginTop: "8px" } }, icon("alert", 16), h("div", st.error)) : null,
       p ? h("div.kv-list", { style: { marginTop: "10px" } },
@@ -273,7 +288,6 @@ export function profileCard() {
     try {
       await api("profile/page", { method: "POST", body: {} });
       toast("Opened your tarkov.dev page. Let it load; RaidReady reads the fresh profile in 30 seconds.", { timeout: 10000 });
-      setTimeout(refresh, 30000);
     } catch (e) { toast(e.message, { kind: "bad" }); }
   }
   async function refresh() {
@@ -287,6 +301,10 @@ export function profileCard() {
     }
     busy = false; draw();
   }
+  const off = on((kind, detail) => {
+    if (!box.isConnected && st) { off(); return; }
+    if (kind === "profile" && detail && !busy) { st = detail; draw(); }
+  });
   api("profile").then((s) => { st = s; draw(); }).catch((e) => mount(box, h("div.muted", e.message)));
   draw();
   return box;
@@ -418,7 +436,9 @@ export function syncCard() {
     return h("div", { style: { marginTop: "10px" } },
       h("div.setting-title", "Your usual kit"),
       lines.length ? null : none,
-      h("div.small", lines.map((l) => h("div", l.replace(/^_|_$/g, "").replace(/^\s{2,}- /, "\u00a0\u00a0\u00a0◦ ").replace(/^- /, "• ")))),
+      h("div.small", lines.map((l) => l.startsWith("### ")
+        ? h("div", { style: { fontWeight: "600", marginTop: "8px" } }, l.slice(4))
+        : h("div", l.replace(/^_|_$/g, "").replace(/^\s{2,}- /, "\u00a0\u00a0\u00a0◦ ").replace(/^- /, "• ")))),
       k.shots?.length ? h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" } },
         k.shots.slice(-6).reverse().map((s) => h("a", { href: src(s), target: "_blank", title: `${s.file}${s.map ? " · " + s.map : ""}` },
           h("img", { src: src(s), loading: "lazy", alt: s.file, style: { width: "120px", borderRadius: "4px" } })))) : null);
@@ -433,6 +453,7 @@ export function syncCard() {
   const off = on((kind, detail) => {
     if (st && !box.isConnected) { off(); return; }  // the settings page was closed
     if (kind === "sync" && detail) { st = detail; draw(); }
+    if (kind === "profile") api("kits").then((k) => { kit = k; draw(); }).catch(() => {});
   });
   load();
   return box;

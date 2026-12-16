@@ -40,6 +40,14 @@ HOVER_POPUP_SECONDS = 60   # a hover price stays until you move the mouse away, 
 UPDATE_CHECK_EVERY = 6 * 3600
 RAID_REFRESH_GAP = 120     # a burst of "raid over" messages refreshes once
 AFTER_RAID = ("traders",)  # besides prices: trader restock timers
+# tarkov.dev only fetches a new copy of your profile when your page is opened
+# on its site. After a PMC raid RaidReady reads it straight away; if it's
+# still the copy from before the raid, it reminds you to open the page and
+# looks again at these times (seconds after the raid), in case you open it
+# later or on your phone.
+KIT_RECHECKS = (120, 300, 600, 900)
+PAGE_RECHECKS = (30, 90, 180)   # after RaidReady opens your page for you
+WEAPON_KINDS_RETRY = 600
 SYNC_KIT_SAMPLES = 300     # kit snapshots sent to GitHub per game mode (the average uses all of them)
 WATCH_FRESH = 30 * 60      # the price watch announces deals only from a price list this new
 
@@ -94,9 +102,13 @@ class WebApp:
         self.profile_status: dict = {"running": False, "error": None}
         self._kits: dict = {}  # game mode -> KitHistory (see kits.py)
         self._kits_lock = threading.Lock()
+        self._weapon_kinds: dict = {}  # game mode -> {item id: "bolt" | "pistol" | "gun"}
+        self._weapon_kinds_tried: dict = {}
+        self._kit_check = 0  # goes up with each raid, so older re-checks stop
         self.shots = kits.LoadoutShots(self.cfg_dir / "loadouts", cfg.sync.keep_shots)
         self.syncer = cloudsync.Syncer(self._sync_ready, self._sync_run, self._sync_status)
         self.app.on_loadout = self.loadout_shot
+        self.app.on_profile_page = self.profile_page_hotkey
         self.server = self._bind(port or cfg.port, restarted)
 
     # -- setup ----------------------------------------------------------
@@ -269,9 +281,72 @@ class WebApp:
         self._in_background(lambda: self.app.prices.refresh(fresh=True))
         for name in AFTER_RAID:
             self.store.refresh_async(name)
-        if self.app.config.logs.profile:
-            self._in_background(lambda: self.profile_refresh(force=True, quiet=True))
         return True
+
+    # -- your kit after a raid ----------------------------------------------
+
+    def _profile_key(self, mode: str):
+        """What tells one copy of your profile from the next."""
+        p = (self.profiles.cached(mode) or {}).get("profile") or {}
+        return (p.get("updated"), (p.get("pmc") or {}).get("raids"))
+
+    def after_raid(self, scav: bool = False) -> None:
+        """A raid ended: read your profile (and kit). After a PMC raid, if
+        tarkov.dev still has the copy from before it, remind you to open your
+        page there, and look again a few times over the next 15 minutes."""
+        if not self.app.config.logs.profile:
+            return
+        self._kit_check += 1
+        check, mode = self._kit_check, self.app.config.game_mode
+
+        def run():
+            before = self._profile_key(mode)
+            self.profile_refresh(force=True, quiet=True)
+            if scav or self._profile_key(mode) != before or check != self._kit_check:
+                return
+            if self.app.config.logs.kit_reminder:
+                self.kit_reminder()
+            self._recheck(check, mode, before, KIT_RECHECKS)
+
+        self._in_background(run)
+
+    def _recheck(self, check: int, mode: str, before, delays) -> None:
+        """Read the profile again after each delay until it's a new copy."""
+        start = time.time()
+
+        def run():
+            for delay in delays:
+                time.sleep(max(0.0, start + delay - time.time()))
+                if check != self._kit_check or mode != self.app.config.game_mode:
+                    return
+                self.profile_refresh(force=True, quiet=True)
+                if self._profile_key(mode) != before:
+                    log.info("Fresh profile from tarkov.dev: kit updated")
+                    payload = {"kind": "kit_updated", "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+                    self.link.events.appendleft(payload)
+                    self.publish("gamelog", payload)
+                    return
+
+        threading.Thread(target=run, name="KitRecheck", daemon=True).start()
+
+    def kit_reminder(self) -> None:
+        """Ask you (in game and in the window) to open your tarkov.dev page."""
+        from .popup import ACCENT, MUTED
+
+        if self.popup:
+            try:
+                from .screen import ScreenSampler
+
+                cursor = ScreenSampler().cursor_pos()
+            except Exception:
+                cursor = (0, 0)
+            self.popup.show("Update your kit", "tarkov.dev still has your profile from before this raid", [],
+                            [("", "Ctrl+Alt+K opens your tarkov.dev page (it opens in your browser)", ACCENT),
+                             ("", "Or open it any time in the next 15 minutes, on your phone too: RaidReady keeps checking", MUTED)],
+                            "", cursor, 12)
+        payload = {"kind": "kit_reminder", "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+        self.link.events.appendleft(payload)
+        self.publish("gamelog", payload)
 
     @staticmethod
     def _in_background(fn) -> None:
@@ -424,7 +499,7 @@ class WebApp:
             result = self.profiles.fetch(aid, mode, self._item_names(), force=force)
             self._apply_profile(mode, result.get("profile") or {})
             try:
-                if self.kits_for(mode).record(result, self._flea_prices()):
+                if self.kits_for(mode).record(result, self._flea_prices(), self.weapon_kinds(mode)):
                     log.info("New kit snapshot from the profile")
                     self.syncer.request("new kit snapshot", 15)
             except Exception:
@@ -622,18 +697,46 @@ class WebApp:
                 self._kits[mode] = kits.KitHistory(self.cfg_dir / f"kits_{mode}.json")
             return self._kits[mode]
 
+    def weapon_kinds(self, mode: Optional[str] = None) -> dict:
+        """Which guns are bolt-actions and pistols, from tarkov.dev's item
+        categories. Loaded in the background the first time it's asked for
+        (until then kits.py goes by the gun's name)."""
+        mode = mode if mode in ("regular", "pve") else self.app.config.game_mode
+        kinds = self._weapon_kinds.get(mode)
+        if kinds:
+            return kinds
+        if time.time() - self._weapon_kinds_tried.get(mode, 0) > WEAPON_KINDS_RETRY:
+            self._weapon_kinds_tried[mode] = time.time()
+
+            client = self.store.client if mode == self.app.config.game_mode else None
+
+            def load():
+                try:
+                    if client is None:
+                        from .client import TarkovClient
+
+                        self._weapon_kinds[mode] = staticapi.weapon_kinds(TarkovClient(mode))
+                    else:
+                        self._weapon_kinds[mode] = staticapi.weapon_kinds(client)
+                    log.info("Weapon kinds from tarkov.dev: %d guns", len(self._weapon_kinds[mode]))
+                except Exception as exc:
+                    log.info("Couldn't get weapon kinds from tarkov.dev: %s", exc)
+
+            self._in_background(load)
+        return {}
+
     def _flea_prices(self) -> dict:
         return {i.id: (i.last_low or i.avg24h) for i in self.app.prices.items}
 
     def kit_lines(self, mode: Optional[str] = None) -> List[str]:
         mode = mode or self.app.config.game_mode
         shots = [e for e in self.shots.snapshot() if e.get("mode") in (None, mode)]
-        return kits.export_lines(self.kits_for(mode).snapshot(), shots)
+        return kits.export_lines(self.kits_for(mode).snapshot(), shots, self.weapon_kinds(mode))
 
     def kits_state(self) -> dict:
         mode = self.app.config.game_mode
         samples = self.kits_for(mode).snapshot()
-        return {"average": kits.average(samples), "snapshots": len(samples),
+        return {"average": kits.average(samples, self.weapon_kinds(mode)), "snapshots": len(samples),
                 "latest": samples[-1] if samples else None,
                 "shots": [{k: v for k, v in e.items() if k != "synced"} for e in self.shots.snapshot()[-12:]],
                 "shotCount": len(self.shots.snapshot()), "lines": self.kit_lines(mode)}
@@ -813,7 +916,21 @@ class WebApp:
         mode = "pve" if self.app.config.game_mode == "pve" else "regular"
         url = f"https://tarkov.dev/players/{mode}/{aid}"
         webbrowser.open(url)
-        return {"url": url}
+        if self.app.config.logs.profile:  # read the fresh copy once the page has had time to load
+            self._kit_check += 1
+            self._recheck(self._kit_check, self.app.config.game_mode, self._profile_key(self.app.config.game_mode), PAGE_RECHECKS)
+        return {"url": url, "readIn": PAGE_RECHECKS[0]}
+
+    def profile_page_hotkey(self) -> None:
+        """Ctrl+Alt+K: open your tarkov.dev page so it fetches a fresh profile."""
+        try:
+            self.profile_page()
+        except Exception as exc:
+            log.info("Ctrl+Alt+K: %s", exc)
+            if self.popup:
+                from .popup import BAD
+
+                self.popup.show("Couldn't open your tarkov.dev page", "", [], [("", str(exc), BAD)], "", (0, 0), 8)
 
     def advisor_export(self) -> dict:
         text = self.advisor_text()

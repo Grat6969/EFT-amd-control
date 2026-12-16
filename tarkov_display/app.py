@@ -75,6 +75,7 @@ class App:
         self.popup_rect: Callable[[], Optional[tuple]] = lambda: None  # our popup, left out of captures
         self.hide_popup: Callable[[], None] = lambda: None  # close it (from any thread)
         self.on_loadout: Callable[[], None] = lambda: log.info("Ctrl+Alt+L: loadout screenshots need the app window")
+        self.on_profile_page: Callable[[], None] = lambda: log.info("Ctrl+Alt+K: opening your tarkov.dev page needs the app window")
         atexit.register(self.shutdown)
 
     def save(self) -> None:
@@ -113,6 +114,10 @@ class App:
     def request_loadout(self) -> None:
         """Ctrl+Alt+L: save a picture of your loadout (runs off the hotkey thread)."""
         threading.Thread(target=lambda: self.on_loadout(), name="Loadout", daemon=True).start()
+
+    def request_profile_page(self) -> None:
+        """Ctrl+Alt+K: open your tarkov.dev page (off the hotkey thread)."""
+        threading.Thread(target=lambda: self.on_profile_page(), name="ProfilePage", daemon=True).start()
 
     def request_scan(self) -> None:
         """Price-check the item under the cursor (runs off the calling thread)."""
@@ -178,7 +183,8 @@ class App:
             from .hotkeys import Hotkeys
 
             self.hotkeys = Hotkeys(self.select_profile_index, self.toggle_pause, self.toggle_auto, self.request_scan,
-                                   on_toggle_hover=self.toggle_hover, on_loadout=self.request_loadout)
+                                   on_toggle_hover=self.toggle_hover, on_loadout=self.request_loadout,
+                                   on_profile_page=self.request_profile_page)
             self.hotkeys.start()
         try:
             from .hover import GameFocus, HoverWatcher, ScannerEyes, win_pointer

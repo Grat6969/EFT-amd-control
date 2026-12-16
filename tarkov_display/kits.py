@@ -13,6 +13,10 @@ Two sources feed it:
   as a JPEG with the time and, once you load in, the raid's map. RaidReady
   doesn't read the pictures; Claude does, when you ask (see cloudsync.py).
 
+Snapshots are sorted into kinds of kit (full, light, bolt-action, pistol,
+melee) from what's on the PMC, and averaged separately, so a run of
+bolt-action raids for a quest doesn't become "your usual kit".
+
 Everything stays in RaidReady's settings folder; the newest screenshots are
 kept and older ones deleted (Settings decides how many).
 """
@@ -92,7 +96,8 @@ class KitHistory:
         samples = data.get("samples") if isinstance(data, dict) else None
         self.samples: List[dict] = [s for s in samples or [] if isinstance(s, dict) and isinstance(s.get("loadout"), dict)]
 
-    def record(self, cached: Optional[dict], prices: Optional[Dict[str, float]] = None) -> bool:
+    def record(self, cached: Optional[dict], prices: Optional[Dict[str, float]] = None,
+               kinds: Optional[Dict[str, str]] = None) -> bool:
         """Keep the kit from a profile fetch (``ProfileStore.fetch``'s result)
         if it's new. False when it isn't: the same profile again, or a PMC
         with nothing on (after a death)."""
@@ -101,12 +106,16 @@ class KitHistory:
         if not kit.get("weapons") and not kit.get("gear"):
             return False
         raids = (p.get("pmc") or {}).get("raids")
+        for w in kit.get("weapons") or []:  # kept, so the kind of kit is known even without tarkov.dev's data
+            if (kinds or {}).get(str(w.get("id"))):
+                w["kind"] = kinds[str(w["id"])]
         sample = {
             "time": (cached or {}).get("fetched") or time.time(),
             "updated": p.get("updated"),
             "raids": raids if isinstance(raids, int) else None,
             "loadout": kit,
             "value": kit_value(kit, prices),
+            "type": kit_type(kit, kinds),
         }
         with self.lock:
             last = self.samples[-1] if self.samples else None
@@ -148,22 +157,70 @@ def _share(counter: Counter, total: int, top: int = 3) -> List[dict]:
     return [{"name": name, "share": round(n / total, 2)} for name, n in counter.most_common(top)] if total else []
 
 
-def average(samples: List[dict]) -> Optional[dict]:
-    """Your usual kit across the snapshots, weighted by raids."""
-    if not samples:
-        return None
-    ws = weights(samples)
-    total = sum(ws)
+# -- kinds of kit ------------------------------------------------------------------------
+#
+# A pistol run, a bolt-action run for a quest like Shooter Born in Heaven and
+# a full kit are different raids; one average over all of them would say
+# you usually bring something you only took once for a quest. So each
+# snapshot is sorted by what's on it, with nothing for you to tag:
+#
+# * bolt:   a bolt-action rifle in either primary slot (quest runs, mostly)
+# * pistol: no primary, just a pistol
+# * full:   a primary that isn't a bolt-action, and armor (a vest, or plates in the rig)
+# * light:  a primary but no armor
+# * other:  nothing to shoot with (melee runs)
+
+KIT_TYPES = ("full", "light", "bolt", "pistol", "other")
+KIT_LABELS = {"full": "Full kit", "light": "Light kit (gun, no armor)", "bolt": "Bolt-action runs",
+              "pistol": "Pistol runs", "other": "Melee or no weapon"}
+PRIMARY_SLOTS = ("FirstPrimaryWeapon", "SecondPrimaryWeapon")
+PLATE_SLOT = re.compile(r"plate", re.IGNORECASE)
+# Used only until tarkov.dev's item categories are loaded (see
+# staticapi.weapon_kinds), or for a gun they don't know.
+BOLT_NAMES = re.compile(r"mosin|sv-98|\bm700\b|t-5000|dvl-10|axmc|vpo-215|mk-18 mj|sako trg|\bm24\b", re.IGNORECASE)
+
+
+def weapon_kind(weapon: dict, kinds: Optional[Dict[str, str]] = None) -> str:
+    """"bolt", "pistol" or "gun"."""
+    kind = (kinds or {}).get(str(weapon.get("id"))) or weapon.get("kind")
+    if kind in ("bolt", "pistol", "gun"):
+        return kind
+    if weapon.get("slot") == "Holster":
+        return "pistol"
+    return "bolt" if BOLT_NAMES.search(str(weapon.get("name") or "")) else "gun"
+
+
+def kit_type(kit: dict, kinds: Optional[Dict[str, str]] = None) -> str:
+    weapons = kit.get("weapons") or []
+    primaries = [w for w in weapons if w.get("slot") in PRIMARY_SLOTS]
+    if any(weapon_kind(w, kinds) == "bolt" for w in primaries):
+        return "bolt"
+    if not primaries:
+        return "pistol" if any(w.get("slot") == "Holster" for w in weapons) else "other"
+    gear = kit.get("gear") or []
+    armored = any(g.get("slot") == "ArmorVest" for g in gear) or any(
+        PLATE_SLOT.search(str(p.get("slot") or "")) for g in gear for p in g.get("parts") or [])
+    return "full" if armored else "light"
+
+
+def _main_weapon(kit: dict) -> Optional[dict]:
+    weapons = kit.get("weapons") or []
+    return next((x for x in weapons if x.get("slot") == "FirstPrimaryWeapon"), None) \
+        or next((x for x in weapons if x.get("slot") == "SecondPrimaryWeapon"), None) \
+        or next(iter(weapons), None)
+
+
+def _summary(pairs: List[tuple], total: int) -> dict:
+    """The usual weapons, gear and value over (snapshot, weight) pairs."""
     primary: Counter = Counter()
     builds: Dict[str, Counter] = {}
     ammo: Dict[str, Counter] = {}
     slots: Dict[str, Counter] = {}
     values: List[int] = []
-    for s, w in zip(samples, ws):
+    for s, w in pairs:
         kit = s.get("loadout") or {}
-        main = next((x for x in kit.get("weapons") or [] if x.get("slot") == "FirstPrimaryWeapon"), None) \
-            or next(iter(kit.get("weapons") or []), None)
-        name = main.get("name") if main else "No primary weapon"
+        main = _main_weapon(kit)
+        name = main.get("name") if main else "No weapon"
         primary[name] += w
         if main:
             parts = tuple(str(p.get("name")) for p in main.get("parts") or [])
@@ -185,11 +242,40 @@ def average(samples: List[dict]) -> Optional[dict]:
             "ammo": _share(ammo.get(name, Counter()), sum(ammo.get(name, Counter()).values()), 2),
         })
     return {
-        "snapshots": len(samples), "raids": total,
-        "first": samples[0].get("time"), "last": samples[-1].get("time"),
         "weapons": weapons,
         "gear": {slot: _share(c, total, 2) for slot, c in slots.items()},
         "value": {"median": int(median(values)), "low": min(values), "high": max(values)} if values else None,
+    }
+
+
+def average(samples: List[dict], kinds: Optional[Dict[str, str]] = None) -> Optional[dict]:
+    """Your usual kit across the snapshots, weighted by raids, for each kind
+    of kit (``types``, most raids first). The top-level weapons, gear and
+    value are your full kit's (or, with no full-kit raids yet, all of them)."""
+    if not samples:
+        return None
+    ws = weights(samples)
+    total = sum(ws)
+    groups: Dict[str, List[tuple]] = {}
+    for s, w in zip(samples, ws):
+        groups.setdefault(kit_type(s.get("loadout") or {}, kinds), []).append((s, w))
+    types = []
+    for t in KIT_TYPES:
+        pairs = groups.get(t)
+        if not pairs:
+            continue
+        raids = sum(w for _, w in pairs)
+        types.append({"type": t, "label": KIT_LABELS[t], "snapshots": len(pairs), "raids": raids,
+                      "share": round(raids / total, 2), **_summary(pairs, raids)})
+    types.sort(key=lambda x: (x["type"] != "full", -x["raids"]))
+    usual = next((x for x in types if x["type"] == "full"), None)
+    base = usual or _summary(list(zip(samples, ws)), total)
+    return {
+        "snapshots": len(samples), "raids": total,
+        "first": samples[0].get("time"), "last": samples[-1].get("time"),
+        "usualType": "full" if usual else None,
+        "weapons": base["weapons"], "gear": base["gear"], "value": base["value"],
+        "types": types,
     }
 
 
@@ -201,9 +287,23 @@ def _date(t) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(t)) if isinstance(t, (int, float)) and t > 0 else "?"
 
 
-def export_lines(samples: List[dict], shots: Optional[List[dict]] = None) -> List[str]:
+def _weapon_lines(group: dict, detail: bool) -> List[str]:
+    out = []
+    for i, w in enumerate(group["weapons"] if detail else group["weapons"][:2]):
+        head = "Main weapon" if i == 0 else "Also"
+        text = f"- {head}: {w['name']} ({round(w['share'] * 100)}% of these raids)"
+        if w["ammo"]:
+            text += "; ammo " + ", ".join(f"{a['name']} ({round(a['share'] * 100)}%)" for a in w["ammo"])
+        out.append(text)
+        if detail and w["build"]:
+            out.append(f"  - Usual build ({round(w['buildShare'] * 100)}% of the time): " + ", ".join(w["build"]))
+    return out
+
+
+def export_lines(samples: List[dict], shots: Optional[List[dict]] = None,
+                 kinds: Optional[Dict[str, str]] = None) -> List[str]:
     """The "My usual kit" section of the Ask Claude export and the sync."""
-    avg = average(samples)
+    avg = average(samples, kinds)
     shots = shots or []
     if not avg and not shots:
         return []
@@ -211,27 +311,26 @@ def export_lines(samples: List[dict], shots: Optional[List[dict]] = None) -> Lis
     if avg:
         out.append(f"_From {avg['snapshots']} profile snapshot{'s' if avg['snapshots'] != 1 else ''} covering about "
                    f"{avg['raids']} raid{'s' if avg['raids'] != 1 else ''} ({_date(avg['first'])} to {_date(avg['last'])}). "
-                   "A snapshot is the kit on my PMC when tarkov.dev last fetched my profile, so it's an estimate._")
-        out.append("")
-        for i, w in enumerate(avg["weapons"]):
-            head = "Main weapon" if i == 0 else "Also"
-            text = f"- {head}: {w['name']} ({round(w['share'] * 100)}% of raids)"
-            if w["ammo"]:
-                text += "; ammo " + ", ".join(f"{a['name']} ({round(a['share'] * 100)}%)" for a in w["ammo"])
-            out.append(text)
-            if w["build"]:
-                out.append(f"  - Usual build ({round(w['buildShare'] * 100)}% of the time): " + ", ".join(w["build"]))
-        for slot, top in avg["gear"].items():
-            if top:
-                out.append(f"- {SLOT_NAMES.get(slot, slot)}: " + ", ".join(f"{g['name']} ({round(g['share'] * 100)}%)" for g in top))
-        if avg["value"]:
-            v = avg["value"]
-            out.append(f"- Kit value (flea, without ammo): usually {_rub(v['median'])}, from {_rub(v['low'])} to {_rub(v['high'])}")
+                   "A snapshot is the kit on my PMC when tarkov.dev last fetched my profile, so it's an estimate. "
+                   "Raids are split by kind of kit (sorted automatically from what's on my PMC). When you suggest what "
+                   "to bring, go by my Full kit. Bolt-action and pistol runs are usually for a quest that needs them, "
+                   "so don't treat them as what I like to run, and don't suggest a bolt-action unless a quest needs one._")
+        for t in avg["types"]:
+            full = t["type"] == "full"
+            out += ["", f"### {t['label']}: {round(t['share'] * 100)}% of raids ({t['raids']})", ""]
+            out += _weapon_lines(t, detail=full or len(avg["types"]) == 1)
+            if full or t["type"] == "light":
+                for slot, top in t["gear"].items():
+                    if top and not (len(top) == 1 and top[0]["name"] == "none"):
+                        out.append(f"- {SLOT_NAMES.get(slot, slot)}: " + ", ".join(f"{g['name']} ({round(g['share'] * 100)}%)" for g in top))
+            if t["value"]:
+                v = t["value"]
+                out.append(f"- Kit value (flea, without ammo): usually {_rub(v['median'])}, from {_rub(v['low'])} to {_rub(v['high'])}")
     if shots:
         newest = shots[-1]
         where = f", before a raid on {newest['map']}" if newest.get("map") else ""
-        out.append(f"- Loadout screenshots: {len(shots)} (newest {time.strftime('%Y-%m-%d %H:%M', time.localtime(newest.get('time') or 0))}{where}). "
-                   "They're in the `loadouts/` folder next to this file; `loadouts/index.json` lists them with time and map.")
+        out += ["", f"- Loadout screenshots: {len(shots)} (newest {time.strftime('%Y-%m-%d %H:%M', time.localtime(newest.get('time') or 0))}{where}). "
+                "They're in the `loadouts/` folder next to this file; `loadouts/index.json` lists them with time and map."]
     return out + [""]
 
 

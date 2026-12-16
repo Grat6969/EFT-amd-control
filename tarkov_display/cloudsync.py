@@ -52,7 +52,10 @@ read these first:
   hideout, recent raids, my tarkov.dev profile and my usual kit. Follow the
   instructions at its top.
 - `kit-history.json`: every snapshot of the kit on my PMC (weapons with all
-  attachments and ammo, armor, rig, helmet), with my raid count at the time.
+  attachments and ammo, armor, rig, helmet), with my raid count at the time
+  and the kind of kit (`type`: full, light, bolt, pistol, other). Base what I
+  should bring on my full kits; bolt-action and pistol runs are usually for a
+  quest, not what I like to run.
 - `loadouts/`: screenshots of my gear screen, saved with Ctrl+Alt+L.
   `loadouts/index.json` gives each picture's time, game mode and the map of
   the raid I took that kit into (when known). Look at the newest ones to see

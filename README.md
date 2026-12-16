@@ -258,8 +258,22 @@ attachment and the ammo loaded, plus armor (with plates), rig, helmet, headset a
 backpack. Each snapshot counts for the raids you played since the one before it, so the
 **usual kit** (main weapon, usual build, ammo, armor, typical kit value) reflects what you
 actually run. tarkov.dev only fetches a fresh profile when your page is opened on its
-site, so **Update via tarkov.dev** opens your page in your browser and reads the new copy
-30 seconds later.
+site, so **Update via tarkov.dev** (or `Ctrl+Alt+K` in game) opens your page in your
+browser and reads the new copy 30 seconds later.
+
+**Reminder after each raid.** When a PMC raid ends, RaidReady reads your profile. If
+tarkov.dev still has the copy from before the raid, a note pops up in game (and in the
+window) asking you to open your page: press `Ctrl+Alt+K`, or open it any time in the next
+15 minutes (your phone works too), because RaidReady keeps checking. Scav raids don't
+remind you. Turn it off under **Settings → Game logs**.
+
+**Kinds of kit, sorted for you.** Each snapshot is sorted by what's on your PMC, with
+nothing to tag: **Full kit** (a gun that isn't a bolt-action, plus armor or a plate rig),
+**Light kit** (a gun, no armor), **Bolt-action runs** (a bolt-action in either primary
+slot, e.g. for Shooter Born in Heaven), **Pistol runs** and melee runs. Your usual kit,
+and what Claude bases "what to bring" on, is the Full kit; the others are listed
+separately, so a stretch of Mosin raids for a quest doesn't turn into "you usually run a
+Mosin". Which guns are bolt-actions and pistols comes from tarkov.dev's item categories.
 
 Press `Ctrl+Alt+L` on your gear screen (or while inspecting your gun) to save a picture of
 your loadout. It's kept as a JPEG in RaidReady's settings folder (the newest 200 by default;
@@ -443,6 +457,7 @@ contrast emulated, no saturation). Everything else works on any PC.
 | `Ctrl+Alt+P` | Price-check the item under the mouse |
 | `Ctrl+Alt+H` | Turn hover price check on / off |
 | `Ctrl+Alt+L` | Save a screenshot of your loadout (gear screen) |
+| `Ctrl+Alt+K` | Open your tarkov.dev page, so RaidReady can read your kit after a raid |
 
 If another program already uses one of these, Windows gives it to that program; the
 **Display** page lists any that are taken.

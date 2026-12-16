@@ -228,6 +228,7 @@ function connect() {
   es.addEventListener("gamelog", json(onGameEvent));
   es.addEventListener("position", json((p) => emit("position", p)));
   es.addEventListener("sync", json((s) => emit("sync", s)));
+  es.addEventListener("profile", json((p) => emit("profile", p)));
   es.addEventListener("restarting", () => overlay("Restarting with the new version…"));
   es.addEventListener("reload", () => location.reload());
   es.onerror = () => {

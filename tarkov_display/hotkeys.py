@@ -6,6 +6,7 @@ Ctrl+Alt+A     turn auto-adjust for dark areas off/on
 Ctrl+Alt+P     price-check the item under the mouse
 Ctrl+Alt+H     turn hover price check off/on
 Ctrl+Alt+L     save a screenshot of your loadout (gear screen)
+Ctrl+Alt+K     open your tarkov.dev page, so RaidReady can read your fresh kit
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ AUTO_HOTKEY_ID = 20
 SCAN_HOTKEY_ID = 21
 HOVER_HOTKEY_ID = 22
 LOADOUT_HOTKEY_ID = 23
+PROFILE_HOTKEY_ID = 24
 
 
 class Hotkeys:
@@ -37,6 +39,7 @@ class Hotkeys:
         on_scan: Callable[[], None],
         on_toggle_hover: Optional[Callable[[], None]] = None,
         on_loadout: Optional[Callable[[], None]] = None,
+        on_profile_page: Optional[Callable[[], None]] = None,
     ) -> None:
         self.on_profile = on_profile
         self.on_toggle = on_toggle
@@ -44,6 +47,7 @@ class Hotkeys:
         self.on_scan = on_scan
         self.on_toggle_hover = on_toggle_hover
         self.on_loadout = on_loadout
+        self.on_profile_page = on_profile_page
         self._thread: Optional[threading.Thread] = None
         self._thread_id = 0
         self.failed: List[str] = []  # hotkeys another program already uses
@@ -66,6 +70,8 @@ class Hotkeys:
             keys.append((HOVER_HOTKEY_ID, "H"))
         if self.on_loadout:
             keys.append((LOADOUT_HOTKEY_ID, "L"))
+        if self.on_profile_page:
+            keys.append((PROFILE_HOTKEY_ID, "K"))
         for hid, key in keys:
             if user32.RegisterHotKey(None, hid, mods, ord(key)):
                 registered.append(hid)
@@ -89,6 +95,8 @@ class Hotkeys:
                         self.on_toggle_hover()
                     elif msg.wParam == LOADOUT_HOTKEY_ID:
                         self.on_loadout()
+                    elif msg.wParam == PROFILE_HOTKEY_ID:
+                        self.on_profile_page()
                     elif digit == 0:
                         self.on_toggle()
                     else:
