@@ -1082,6 +1082,9 @@ class WebApp:
                 sc.debug = bool(s["debug"])
             if "popup_seconds" in s:
                 sc.popup_seconds = _clamp(s["popup_seconds"], 2, 30)
+            if "popup_scale" in s:
+                sc.popup_scale = round(_clamp(s["popup_scale"], 0.7, 2.0), 2)
+                self._popup_sample()
             if "hover" in s:
                 sc.hover = bool(s["hover"])
             if "hover_delay" in s:
@@ -1215,6 +1218,24 @@ class WebApp:
         if result.debug_file:
             entry["debugFile"] = str(result.debug_file)
         return entry
+
+    def _popup_sample(self) -> None:
+        """The popup size changed: show one that size next to the mouse."""
+        if not self.popup:
+            return
+        from .popup import ACCENT, GOOD, MUTED
+
+        self.popup.scale = self.app.config.scan.popup_scale
+        try:
+            from .screen import ScreenSampler
+
+            cursor = ScreenSampler().cursor_pos()
+        except Exception:
+            cursor = (0, 0)
+        self.popup.show("Popup size", "What a price check looks like in game", [
+            ("Flea", f"{rub(452000)}   lowest {rub(431000)}", ACCENT), ("Trader", f"Mechanic  {rub(186000)}", ""),
+            ("Per slot", rub(226000), ""), ("Sell to", "Flea Market", GOOD),
+        ], [("", "An example, not a real price", MUTED)], "", cursor, 3)
 
     def _popup(self, result, seconds: Optional[float] = None) -> None:
         if not self.popup:
@@ -1367,6 +1388,7 @@ class WebApp:
         self.popup = create_host()
         try:
             if self.popup:
+                self.popup.scale = self.app.config.scan.popup_scale
                 self.popup.run(self.stop_event)
             else:
                 while not self.stop_event.wait(0.5):

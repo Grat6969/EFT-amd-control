@@ -100,6 +100,7 @@ class PopupHost:
         self.requests: "queue.Queue" = queue.Queue()
         self.win = None
         self.rect: Optional[Tuple[int, int, int, int]] = None  # where the popup is on screen, while shown
+        self.scale = 1.0  # how big to draw popups (Display page → Price check)
         self._hide_job = None
 
     def show(self, title: str, subtitle: str, rows: List[Line], notes: List[Line], footer: str,
@@ -136,8 +137,15 @@ class PopupHost:
             pass
 
     def _show(self, title, subtitle, rows, notes, footer, cursor, seconds) -> None:
-        tk = self.tk
+        tk, scale = self.tk, self.scale
         self.hide()
+
+        def px(size: int) -> int:
+            return max(1, round(size * scale))
+
+        def font(size: int, bold: bool = False):
+            return _font(px(size), bold)
+
         win = tk.Toplevel(self.root)
         win.withdraw()
         win.overrideredirect(True)
@@ -148,34 +156,34 @@ class PopupHost:
             pass
         outer = tk.Frame(win, bg=BORDER, padx=1, pady=1)
         outer.pack()
-        body = tk.Frame(outer, bg=BG, padx=14, pady=10)
+        body = tk.Frame(outer, bg=BG, padx=px(14), pady=px(10))
         body.pack()
-        tk.Frame(body, bg=BORDER, height=2, width=40).pack(anchor="w", pady=(0, 6))
-        tk.Label(body, text=title, bg=BG, fg=ACCENT, font=_font(13, True), anchor="w", justify="left",
-                 wraplength=380).pack(anchor="w")
+        tk.Frame(body, bg=BORDER, height=2, width=px(40)).pack(anchor="w", pady=(0, px(6)))
+        tk.Label(body, text=title, bg=BG, fg=ACCENT, font=font(13, True), anchor="w", justify="left",
+                 wraplength=px(380)).pack(anchor="w")
         if subtitle:
-            tk.Label(body, text=subtitle, bg=BG, fg=MUTED, font=_font(9), anchor="w").pack(anchor="w", pady=(0, 6))
+            tk.Label(body, text=subtitle, bg=BG, fg=MUTED, font=font(9), anchor="w").pack(anchor="w", pady=(0, px(6)))
 
         grid = tk.Frame(body, bg=BG)
         grid.pack(anchor="w", fill="x")
         for r, (label, value, colour) in enumerate(rows):
-            tk.Label(grid, text=label.upper(), bg=BG, fg=MUTED, font=_font(8, True), anchor="w").grid(
-                row=r, column=0, sticky="w", padx=(0, 14), pady=1)
-            tk.Label(grid, text=value, bg=BG, fg=colour or TEXT, font=_font(11, r == 0), anchor="w").grid(
+            tk.Label(grid, text=label.upper(), bg=BG, fg=MUTED, font=font(8, True), anchor="w").grid(
+                row=r, column=0, sticky="w", padx=(0, px(14)), pady=1)
+            tk.Label(grid, text=value, bg=BG, fg=colour or TEXT, font=font(11, r == 0), anchor="w").grid(
                 row=r, column=1, sticky="w", pady=1)
 
         if notes:
-            box = tk.Frame(body, bg=PANEL, padx=8, pady=6)
-            box.pack(anchor="w", fill="x", pady=(8, 0))
+            box = tk.Frame(body, bg=PANEL, padx=px(8), pady=px(6))
+            box.pack(anchor="w", fill="x", pady=(px(8), 0))
             for label, value, colour in notes:
                 line = tk.Frame(box, bg=PANEL)
                 line.pack(anchor="w", fill="x")
                 if label:
-                    tk.Label(line, text=label, bg=PANEL, fg=colour or ACCENT, font=_font(9, True)).pack(side="left")
-                tk.Label(line, text=value, bg=PANEL, fg=TEXT, font=_font(9), justify="left",
-                         wraplength=360).pack(side="left", padx=(4, 0))
+                    tk.Label(line, text=label, bg=PANEL, fg=colour or ACCENT, font=font(9, True)).pack(side="left")
+                tk.Label(line, text=value, bg=PANEL, fg=TEXT, font=font(9), justify="left",
+                         wraplength=px(360)).pack(side="left", padx=(px(4), 0))
         if footer:
-            tk.Label(body, text=footer, bg=BG, fg=MUTED, font=_font(8), anchor="w").pack(anchor="w", pady=(8, 0))
+            tk.Label(body, text=footer, bg=BG, fg=MUTED, font=font(8), anchor="w").pack(anchor="w", pady=(px(8), 0))
 
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()

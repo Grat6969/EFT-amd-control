@@ -661,6 +661,19 @@ def test_hover_results_in_the_app(webapp, monkeypatch):
     assert webapp._popup_rect() == (6, 6, 108, 58)
 
 
+def test_popup_size_setting(webapp):
+    from tests.test_server import body, call
+
+    popup = webapp.popup = FakePopup()
+    assert Config.from_dict({"scan": {"popup_seconds": 5}}).scan.popup_scale == 1.0  # settings from before it existed
+    for asked, got in ((1.4, 1.4), (9, 2.0), (0, 0.7)):
+        state = body(call(webapp.server, "/api/display", "POST", {"op": "scan", "settings": {"popup_scale": asked}}))
+        assert state["scan"]["popup_scale"] == popup.scale == got
+    assert [title for title, _ in popup.shown] == ["Popup size"] * 3  # an example each time, to see the size
+    call(webapp.server, "/api/display", "POST", {"op": "scan", "settings": {"popup_seconds": 6}})
+    assert len(popup.shown) == 3
+
+
 def test_hover_settings_and_status(webapp):
     from tests.test_server import body, call
 

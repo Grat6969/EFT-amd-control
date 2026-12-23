@@ -3,6 +3,7 @@
 // add one you just found, or read them off a screenshot of your key tool.
 
 import { itemChip, ownedStepper, thumb } from "../components.js";
+import { listedMaps } from "../layout.js";
 import { badge, button, card, empty, errorBox, fmt, h, icon, loading, local, mount, searchInput, select, stat, toast, toggle, TOKEN } from "../lib.js";
 import { buyPrice, dataset, on, questContext, questState, searchItems, setProgress, store } from "../store.js";
 
@@ -43,7 +44,7 @@ export default {
     const list = h("div.stack");
     const adder = h("div");
     const toolbar = h("div.toolbar",
-      select([...maps.map((m) => [m.normalizedName, m.name]), [MINE, "My keys (all maps)"]], state.map, (v) => { state.map = v; draw(); }),
+      select([...listedMaps(maps, (m) => m.normalizedName === state.map).map((m) => [m.normalizedName, m.name]), [MINE, "My keys (all maps)"]], state.map, (v) => { state.map = v; draw(); }),
       searchInput("Search keys…", state.q, (v) => { state.q = v; draw(); }),
       toggle("Only keys I have", state.mine, (v) => { state.mine = v; draw(); }));
 

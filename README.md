@@ -114,7 +114,7 @@ stored in `%APPDATA%\TarkovDisplay` and are kept.
 | **Bosses** | Health per body part, where and how often they spawn, escorts, likely gear |
 | **Traders** | Your loyalty level and reputation with each trader (so quests you can't take yet stay locked), a Road to Lightkeeper checklist, restock countdowns, loyalty level requirements, everything each trader sells |
 | **Display** | Display profiles, auto-boost and price-check settings |
-| **Settings** | PvP / PvE, your level and faction, flea fee settings, game log reader, TarkovTracker, data refresh, updates, backup and restore |
+| **Settings** | PvP / PvE, your level and faction, flea fee settings, layout (see [Make it yours](#make-it-yours)), game log reader, TarkovTracker, data refresh, updates, backup and restore |
 
 The top bar shows Tarkov's in-game time for both raid times (left / right), blue at
 night (21:00-06:00). Factory and The Lab have fixed times.
@@ -172,7 +172,10 @@ objective on that map, as tarkov.dev's interactive map has them:
   A spot on another floor says which (for example "2nd Floor", "Underground").
 - **Names** above the map picks which names are written on it: **Quests**, **Keys**,
   **Extracts** (with transits and BTR stops), **Notes** (on your own markers), any mix of
-  them, or **None**. Pointing at a marker shows its name either way.
+  them, or **None**. Names never overlap: one with no room shows up when you zoom in.
+  Pointing at a marker shows its name either way.
+- **Aa** in the map's corner makes names and markers bigger or smaller, and **Quest areas**
+  switches the shading off (the quest you click still shows its own).
 - Choose which quests to show: **Raid plan** (your pinned quests), **Available now**,
   **Not done** (the default), **All quests** or **Off**. Objectives you've ticked off
   drop off the map.
@@ -192,6 +195,21 @@ coordinates. The player-made 2D and 3D images don't come with coordinates, so qu
 markers are only on the **Quests** picture. Maps tarkov.dev has no drawing of (The Lab,
 Labyrinth, Icebreaker) use their satellite-style map tiles instead. tarkov.dev leaves out
 a few quest positions that are outside its map area, and so does the app.
+
+## Make it yours
+
+**Settings → Layout** picks what the window shows:
+
+- **Open on**: the page you see when the app starts, or whichever you had open last.
+- **Maps page**: **Compact** has small map buttons and one line about the map, so the map
+  itself fits in the window. There's a button for it on the Maps page too.
+- **Sidebar**, **Home** and **Maps**: hide the pages, cards and maps you don't use. A hidden
+  page still opens from the search box (`Ctrl+K`, then type its name), and a hidden map still
+  shows up when you load into it or have a quest pinned there.
+
+The map remembers where you were looking until the next raid starts or ends, and the
+popped-out map opens where you last had it, and as big. The popups shown in game can be made
+bigger or smaller under **Display → Price check → Size of popups in game**.
 
 ## Automatic progress (optional)
 

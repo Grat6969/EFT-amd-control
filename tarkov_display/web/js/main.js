@@ -2,18 +2,12 @@
 
 import { openItem, setItemOpener, thumb } from "./components.js";
 import { close as closeItem, openItemPanel, refreshPanel } from "./item.js";
+import { ALWAYS, hidden, NAV, noteOpened, PAGES, startPage } from "./layout.js";
 import { fmt, h, icon, mount, tarkovTime, toast, TOKEN } from "./lib.js";
 import { onGameEvent } from "./link.js";
 import { dataset, emit, invalidate, loadBoot, loadItems, on, peek, searchItems, setPricewatch, store } from "./store.js";
 
-const NAV = [
-  ["Overview", [["home", "Home", "home"], ["advisor", "Ask Claude", "spark"]]],
-  ["Market", [["items", "Prices", "items"], ["pricewatch", "Price watch", "trend"], ["barters", "Barters", "barters"], ["crafts", "Crafts", "crafts"], ["ammo", "Ammo", "ammo"]]],
-  ["Progress", [["quests", "Quests", "quests"], ["story", "Story", "book"], ["raid", "Raid plan", "raid"], ["hideout", "Hideout", "hideout"], ["needed", "Needed items", "needed"], ["achievements", "Achievements", "achievements"]]],
-  ["World", [["maps", "Maps", "maps"], ["keys", "Keys", "key"], ["bosses", "Bosses", "bosses"], ["traders", "Traders", "traders"]]],
-  ["App", [["display", "Display", "display"], ["settings", "Settings", "settings"]]],
-];
-const VIEW_NAMES = new Set(NAV.flatMap(([, items]) => items.map((i) => i[0])));
+const VIEW_NAMES = new Set(PAGES.map(([name]) => name));
 // A popped-out map window (opened from the Maps page): just the map, no sidebar.
 const POPOUT = new URLSearchParams(location.search).has("popout");
 
@@ -61,7 +55,10 @@ function drawNav() {
     raid: pinned ? [pinned, `${pinned} pinned`] : null,
     pricewatch: cheap + high ? [cheap + high, `${cheap} cheap now, ${high} selling high`] : null,
   };
-  mount(navEl, NAV.map(([group, items]) => h("div.nav-group",
+  // Pages you hid stay out, except the one that's open.
+  const off = hidden("pages");
+  const groups = NAV.map(([group, items]) => [group, items.filter(([name]) => !off.has(name) || name === current.name || name === ALWAYS)]);
+  mount(navEl, groups.filter(([, items]) => items.length).map(([group, items]) => h("div.nav-group",
     h("div.nav-label", group),
     items.map(([name, label, ic]) => h("a.nav-link" + (current.name === name ? ".active" : ""), { href: "#/" + name },
       icon(ic, 18), h("span", label), counts[name] ? h("span.nav-count", { title: counts[name][1] }, String(counts[name][0])) : null)))));
@@ -144,11 +141,14 @@ function globalSearch() {
       .map((t) => ({ kind: "Quest", label: t.name, sub: t.trader?.name, go: () => { location.hash = `#/quests?q=${encodeURIComponent(t.name)}`; } }));
     const maps = (peek("maps") || []).filter((m) => m.name.toLowerCase().includes(ql)).slice(0, 3)
       .map((m) => ({ kind: "Map", label: m.name, sub: m.players ? `${m.players} players` : "", go: () => { location.hash = `#/maps/${m.normalizedName}`; } }));
-    entries = [...items, ...quests, ...maps];
+    // A page, by the start of its name: also the way to one you hid from the sidebar.
+    const pages = ql.length < 2 ? [] : PAGES.filter(([, label]) => label.toLowerCase().startsWith(ql))
+      .map(([name, label, ic]) => ({ kind: "Page", label, sub: "", ic, go: () => { location.hash = `#/${name}`; } }));
+    entries = [...pages, ...items, ...quests, ...maps];
     if (!entries.length) entries = [{ kind: "", label: `No matches for “${q}”`, go: () => {} }];
     sel = Math.min(sel, entries.length - 1);
     mount(results, entries.map((e, i) => h("button.gs-row" + (i === sel ? ".sel" : ""), { type: "button", onmousedown: (ev) => { ev.preventDefault(); choose(e); } },
-      e.icon !== undefined ? thumb(e.icon, 28) : h("span.gs-kind-ic", icon(e.kind === "Quest" ? "quests" : e.kind === "Map" ? "maps" : "search", 16)),
+      e.icon !== undefined ? thumb(e.icon, 28) : h("span.gs-kind-ic", icon(e.ic || (e.kind === "Quest" ? "quests" : e.kind === "Map" ? "maps" : "search"), 16)),
       h("span.gs-label", e.label), e.sub ? h("span.gs-sub", e.sub) : null, e.kind ? h("span.gs-kind", e.kind) : null)));
     results.classList.add("open");
   };
@@ -181,6 +181,7 @@ async function route() {
   closeItem();
   if (current.cleanup) { try { current.cleanup(); } catch (e) { console.error(e); } }
   current = { name, cleanup: null };
+  if (!POPOUT) noteOpened(name);
   drawNav();
   const mod = await import(`./views/${name}.js`);
   if (current.name !== name) return;
@@ -274,8 +275,10 @@ async function boot() {
   ["cashoffers", "flea", "tasks", "hideout"].forEach((n) => dataset(n).catch(() => {}));
   on((kind) => {
     if (kind === "progress" || kind === "items") refreshPanel();
-    if (kind === "progress") drawNav();
+    if (kind === "progress" || kind === "layout") drawNav();
   });
+  // Opened without a page in the address, as the app opens its window: the one you picked to start on.
+  if (!POPOUT && !location.hash.replace(/^#\/?/, "")) history.replaceState(null, "", `#/${startPage()}`);
   window.addEventListener("hashchange", route);
   setInterval(drawStatus, 30000);
   drawClock();

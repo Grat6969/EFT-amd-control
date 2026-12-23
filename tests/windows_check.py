@@ -136,9 +136,22 @@ def _():
     host.show("LEDX Skin Transilluminator", "LEDX  ·  1x1", [("Flea", "1,020,000 ₽", ACCENT), ("Sell to", "Flea", GOOD)],
               [("QUEST", "Private Clinic", ACCENT)], "Ctrl+Alt+P", (400, 400), 5)
     shown = []
-    host.root.after(1200, lambda: (shown.append(host.win is not None), stop.set()))
+
+    def bigger():
+        shown.append(host.win is not None)
+        normal.append(host.rect)
+        host.scale = 1.5  # Display → Price check → Size of popups in game
+        host.show("LEDX Skin Transilluminator", "LEDX  ·  1x1", [("Flea", "1,020,000 ₽", ACCENT), ("Sell to", "Flea", GOOD)],
+                  [("QUEST", "Private Clinic", ACCENT)], "Ctrl+Alt+P", (400, 400), 5)
+
+    normal = []
+    host.root.after(1200, bigger)
+    host.root.after(2400, lambda: (shown.append(host.win is not None), normal.append(host.rect), stop.set()))
     host.run(stop)
-    assert shown == [True], "the popup window never appeared"
+    assert shown == [True, True], "the popup window never appeared"
+    (_, _, w1, h1), (_, _, w2, h2) = normal
+    assert 1.3 < w2 / w1 < 1.7 and 1.3 < h2 / h1 < 1.7, f"150% popup is {w2}x{h2}, normal is {w1}x{h1}"
+    return f"{w1}x{h1}, at 150% {w2}x{h2}"
 
 
 def render(text: str, size: int = 13):

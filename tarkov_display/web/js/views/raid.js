@@ -1,6 +1,7 @@
 import { traderAvatar } from "../components.js";
+import { listedMaps } from "../layout.js";
 import { badge, button, card, empty, errorBox, h, icon, loading, local, mount, stat, toast } from "../lib.js";
-import { isInRaid, kitList, objectiveDone, objectiveView, objs, onMap, raidKit, taskMaps, taskMapText } from "../questinfo.js";
+import { isInRaid, kitList, objectiveDone, objectiveView, objs, onMap, raidKit, taskMapIds, taskMaps, taskMapText } from "../questinfo.js";
 import { dataset, on, prerequisites, questContext, questState, setProgress, store } from "../store.js";
 
 const ALL = "all";
@@ -42,7 +43,8 @@ export default {
           h("span.muted.small", "Going to"),
           h("button.fchip" + (mapNorm === ALL ? ".on" : ""), { type: "button", onclick: () => { mapNorm = ALL; draw(); } },
             "All maps", pinned.length ? h("span.fchip-count", String(pinned.length)) : null),
-          maps.map((m) => h("button.fchip" + (mapNorm === m.normalizedName ? ".on" : ""), {
+          listedMaps(maps, (m) => m.normalizedName === mapNorm || pinned.some((t) => taskMapIds(t).includes(m.id)))
+            .map((m) => h("button.fchip" + (mapNorm === m.normalizedName ? ".on" : ""), {
             type: "button", onclick: () => { mapNorm = m.normalizedName; draw(); },
           }, m.name, counts.get(m.id) ? h("span.fchip-count", String(counts.get(m.id))) : null)),
           map ? h("a.btn.small.raid-map-link", { href: `#/maps/${map.normalizedName}?filter=raid`, title: "Your pinned quests' markers on the map" },

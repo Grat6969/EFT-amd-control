@@ -1,4 +1,4 @@
-"""The app's window in a real browser: the names on the map, and the search box.
+"""The app's window in a real browser: the map, the search box and the layout you pick.
 
 Skipped without Playwright and a Chromium browser, which the normal test
 setup doesn't have:
@@ -52,10 +52,35 @@ def go(page, route, ready=None):
 
 
 def names(page):
-    """Every name written on the map right now."""
+    """Every name picked to be on the map (and the one pointed at), with or without room for it."""
     page.wait_for_timeout(100)
-    return sorted(page.eval_on_selector_all(".qp-label, .pp-label, .marker-label",
-                                            "els => els.filter((e) => e.getClientRects().length).map((e) => e.textContent)"))
+    return sorted(page.eval_on_selector_all(".map-name", "els => els.filter((e) => e.getClientRects().length).map((e) => e.textContent)"))
+
+
+def written(page):
+    """The names that are really there: [text, left, top, right, bottom]."""
+    page.wait_for_timeout(100)
+    return page.eval_on_selector_all(".map-name", """els => els
+      .filter((e) => e.getClientRects().length && getComputedStyle(e).visibility === "visible")
+      .map((e) => { const r = e.getBoundingClientRect(); return [e.textContent, r.left, r.top, r.right, r.bottom]; })""")
+
+
+def overlapping(found):
+    return [(a[0], b[0]) for i, a in enumerate(found) for b in found[i + 1:]
+            if a[1] < b[3] - 0.5 and b[1] < a[3] - 0.5 and a[2] < b[4] - 0.5 and b[2] < a[4] - 0.5]
+
+
+def view(page):
+    return page.evaluate("document.querySelector('.viewer > img').style.transform")
+
+
+def zoom_in(page, times=3):
+    for _ in range(times):
+        page.locator(".viewer-tools button[title='Zoom in']").click()
+
+
+def card(page, title):
+    return page.locator(".card", has=page.locator("h3", has_text=title)).first
 
 
 def pick(page, name):
@@ -73,7 +98,7 @@ def test_pick_which_names_show_on_the_map(webapp, window):
     page, _ = window
     own_keys(webapp, "Factory", "314")
     webapp.markers_change({"op": "add", "image": "customs", "x": 0.5, "y": 0.3, "note": "Stash by the rocks", "color": "green"})
-    go(page, "maps/customs", ".place-pin.mine")
+    go(page, "maps/customs", ".place-pin.mine .pp-dot")
     everything = names(page)
     keys = ["Dorm room 314 marked key", "Factory emergency exit key", "Factory emergency exit key"]
     for one in [*keys, "Crossroads", "Transit to Woods", "Chumming", "Stash by the rocks"]:
@@ -96,7 +121,7 @@ def test_pick_which_names_show_on_the_map(webapp, window):
     assert names(page) == extracts_only
 
     page.reload()
-    page.wait_for_selector(".place-pin.mine")
+    page.wait_for_selector(".place-pin.mine .pp-dot")
     assert names(page) == extracts_only
 
 
@@ -105,7 +130,7 @@ def test_names_after_the_old_labels_switch(webapp, window):
     own_keys(webapp, "Factory")
     page.evaluate("localStorage.setItem('tc.map.labels', 'false')")  # how 1.18.0 saved it
     page.evaluate("localStorage.setItem('tc.map.layers', JSON.stringify({extract: false, transit: false}))")
-    go(page, "maps/customs", ".place-pin.mine")
+    go(page, "maps/customs", ".place-pin.mine .pp-dot")
     assert names(page) == []
     assert page.locator(".place-pin.extract").count() == 0
     pick(page, "Extracts")  # not on the map: picking their names shows them
@@ -114,9 +139,9 @@ def test_names_after_the_old_labels_switch(webapp, window):
 
 def test_popped_out_map_follows_the_names(webapp, window):
     page, open_page = window
-    go(page, "maps/customs", ".place-pin.extract")
+    go(page, "maps/customs", ".place-pin.extract .pp-dot")
     popout = open_page("?popout=1#/maps/customs?image=customs")
-    popout.wait_for_selector(".place-pin.extract")
+    popout.wait_for_selector(".place-pin.extract .pp-dot")
     assert "Crossroads" in names(popout)
     pick(page, "None")
     assert names(popout) == []
@@ -145,3 +170,136 @@ def test_search_results_are_on_top_of_every_page(window):
             covered[route] = under
         page.keyboard.press("Escape")
     assert covered == {}
+
+
+def test_names_keep_out_of_each_others_way(webapp, window):
+    page, _ = window
+    for i in range(14):  # a crowd of your own markers, a few steps apart
+        webapp.markers_change({"op": "add", "image": "customs", "x": 0.5 + 0.012 * (i % 5), "y": 0.4 + 0.02 * (i // 5),
+                               "note": f"Marker number {i}", "color": "red"})
+    go(page, "maps/customs", ".marker-pin svg")
+    everything, first = len(names(page)), written(page)
+    assert overlapping(first) == [] and 5 < len(first) < everything  # some had no room
+    zoom_in(page, 6)
+    closer = written(page)
+    assert overlapping(closer) == []
+    count = lambda found: sum(n[0].startswith("Marker number") for n in found)  # noqa: E731
+    assert count(closer) > count(first)  # zooming in makes room
+    page.locator(".viewer-tools button[title=Fit]").click()
+    page.mouse.move(2, 2)
+    whole = count(written(page))
+    page.locator(".marker-pin.crowded svg").last.hover()  # no room, but you're pointing at it
+    assert count(written(page)) == whole + 1
+
+    before = page.locator(".marker-pin .map-name").first.bounding_box()["height"]
+    page.locator(".map-size").click()  # bigger names and markers
+    assert page.locator(".marker-pin .map-name").first.bounding_box()["height"] > before * 1.2
+    page.mouse.move(2, 2)
+    assert overlapping(written(page)) == []
+
+
+def test_map_keeps_where_you_were_looking(webapp, window):
+    page, _ = window
+    go(page, "maps/customs", ".place-pin.extract .pp-dot")
+    whole = view(page)
+    page.set_viewport_size({"width": 1700, "height": 940})  # showing all of it: grows with the window
+    page.wait_for_timeout(200)
+    assert view(page) != whole
+    page.set_viewport_size({"width": 1480, "height": 940})
+    page.wait_for_timeout(200)
+    assert view(page) == whole
+
+    zoom_in(page)
+    spot = view(page)
+    assert spot != whole
+    webapp.publish("position", {"map": "customs"})  # your next in-raid screenshot
+    page.wait_for_timeout(600)
+    assert view(page) == spot
+    go(page, "quests")
+    go(page, "maps", ".place-pin.extract .pp-dot")  # the last map you had open, where you left it
+    assert view(page) == spot
+    # A raid starts: the whole map again.
+    page.evaluate("""async () => {
+      const { emit, store } = await import("/static/js/store.js");
+      store.state = { ...store.state, raid: { normalizedName: "customs", name: "Customs", raidId: "r1", time: "now" } };
+      emit("state");
+      location.hash = "#/maps/customs?raid";
+    }""")
+    page.wait_for_timeout(300)
+    page.wait_for_selector(".place-pin.extract .pp-dot")
+    page.wait_for_timeout(200)
+    assert view(page) == whole
+
+
+def test_quest_areas_can_be_hidden(window):
+    page, _ = window
+    go(page, "maps/customs", ".quest-pin .qp-dot")
+    areas = page.locator(".quest-zones polygon")
+    assert areas.count() > 1
+    page.locator(".place-toggles button", has_text="Quest areas").click()
+    assert areas.count() == 0
+    page.locator(".quest-row .marker-note", has_text="Chumming").click()  # a quest you pick still shows its own
+    assert areas.count() == 1
+
+
+def test_compact_maps_page_fits_the_window(window):
+    page, _ = window
+    go(page, "maps/customs", ".place-pin.extract .pp-dot")
+    bottom = "document.querySelector('.viewer').getBoundingClientRect().bottom <= innerHeight"
+    assert not page.evaluate(bottom)
+    page.locator(".map-about button", has_text="Compact").click()
+    page.wait_for_timeout(200)
+    assert page.evaluate(bottom)
+    assert not page.locator(".map-about").is_visible() and "8-12 players" in page.locator(".map-line").inner_text()
+    page.reload()
+    page.wait_for_selector(".place-pin.extract .pp-dot")
+    assert page.evaluate(bottom)
+    page.locator(".map-line button", has_text="Full view").click()
+    assert page.locator(".map-about").is_visible()
+
+
+def test_layout_settings(webapp, window):
+    page, open_page = window
+    sidebar = lambda: page.eval_on_selector_all(".nav-link", "els => els.map((e) => e.getAttribute('href'))")  # noqa: E731
+    everything = sidebar()
+    go(page, "settings", ".setting.wide")
+    layout = card(page, "Layout")
+    layout.locator(".fchip", has_text="Achievements").click()
+    assert sidebar() == [p for p in everything if p != "#/achievements"]
+    page.locator(".gsearch input").fill("achie")  # hidden from the sidebar, not gone
+    page.keyboard.press("Enter")
+    page.wait_for_function("() => location.hash === '#/achievements'")
+
+    go(page, "settings", ".setting.wide")
+    layout = card(page, "Layout")
+    layout.locator(".setting.wide", has_text="The cards on the Home page").locator(".fchip", has_text="Wipe").click()
+    page.wait_for_selector("text=The Lab")
+    for name in ("Factory", "The Lab"):
+        layout.locator(".setting.wide", has_text="The maps listed").locator(".fchip", has_text=name).click()
+    layout.locator("select").select_option("raid")
+
+    go(page, "home")
+    titles = page.locator(".content h3").all_inner_texts()
+    assert len(titles) == 8 and "WIPE" not in [t.upper() for t in titles]
+    listed = lambda: page.locator(".map-card-name").all_inner_texts()  # noqa: E731
+    go(page, "maps/customs", ".map-card")
+    assert "Woods" in listed() and "Factory" not in listed()
+    go(page, "maps/factory", ".map-card")  # asked for: it's listed while it's open
+    assert "Factory" in listed()
+    go(page, "keys", ".toolbar select")
+    assert "The Lab" not in page.locator(".content .toolbar select").first.inner_text()
+    from tests import demo
+
+    lab = next(q for q in demo.QUESTS if q["name"] == "Lab Rat")
+    webapp.progress_change({"op": "pin", "ids": [lab["id"]], "pinned": True})
+    go(page, "raid", ".raid-maps .fchip")
+    chips = page.locator(".raid-maps").inner_text()
+    assert "The Lab" in chips and "Factory" not in chips  # a pinned quest there brings it back
+
+    fresh = open_page()  # how the app opens its window: no page in the address
+    fresh.wait_for_selector(".raid-maps")
+    assert fresh.evaluate("location.hash") == "#/raid"
+    fresh.evaluate("localStorage.setItem('tc.layout.start', JSON.stringify('last'))")
+    go(fresh, "ammo")
+    again = open_page()
+    again.wait_for_function("() => location.hash === '#/ammo'")

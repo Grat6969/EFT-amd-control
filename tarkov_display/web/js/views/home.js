@@ -1,5 +1,6 @@
 import { itemCell, openItem, thumb, traderAvatar } from "../components.js";
 import { eventList } from "../link.js";
+import { hidden, HOME_CARDS } from "../layout.js";
 import { api, badge, card, empty, ext, fmt, h, icon, loading, mount, progressBar } from "../lib.js";
 import { dataset, fleaPrice, on, peek, perSlot, questContext, questState, store } from "../store.js";
 
@@ -15,19 +16,20 @@ export default {
       status: h("div"), traders: h("div"), goons: h("div"), progress: h("div"),
       display: h("div"), wipe: h("div"), scans: h("div"), value: h("div"), events: h("div"),
     };
-    mount(root,
-      h("div.grid.cols-3",
-        card("Game servers", cards.status, { actions: ext("https://status.escapefromtarkov.com/", "status page") }),
-        card("Trader resets", cards.traders),
-        card("Goons last seen", cards.goons, { sub: "reported by players" })),
-      h("div.grid.cols-3",
-        card("Your progress", cards.progress, { actions: h("a.btn.ghost.small", { href: "#/quests" }, "Quests") }),
-        card("Display", cards.display, { actions: h("a.btn.ghost.small", { href: "#/display" }, "Settings") }),
-        card("Wipe", cards.wipe)),
-      h("div.grid.cols-3",
-        card("Recent price checks", cards.scans, { sub: "Ctrl+Alt+P or hover in game" }),
-        card("Game events", cards.events, { sub: "from Tarkov's logs" }),
-        card("Best value per slot", cards.value, { sub: "flea or trader, before fees", cls: "flush" })));
+    const options = {
+      status: { actions: ext("https://status.escapefromtarkov.com/", "status page") },
+      goons: { sub: "reported by players" },
+      progress: { actions: h("a.btn.ghost.small", { href: "#/quests" }, "Quests") },
+      display: { actions: h("a.btn.ghost.small", { href: "#/display" }, "Settings") },
+      scans: { sub: "Ctrl+Alt+P or hover in game" },
+      events: { sub: "from Tarkov's logs" },
+      value: { sub: "flea or trader, before fees", cls: "flush" },
+    };
+    const off = hidden("home");  // cards you turned off in Settings → Layout
+    const shown = HOME_CARDS.filter(([id]) => !off.has(id));
+    mount(root, shown.length
+      ? h("div.grid.cols-3", shown.map(([id, title]) => card(title, cards[id], options[id])))
+      : empty("Every card on this page is turned off.", h("span", "Turn some back on in ", h("a", { href: "#/settings" }, "Settings → Layout"), ".")));
 
     const fill = (el, name, draw) => {
       mount(el, loading());
@@ -44,7 +46,7 @@ export default {
     drawEvents(cards.events, true);
 
     const timer = setInterval(() => tickCountdowns(root), 1000);
-    const off = on((kind, detail) => {
+    const stop = on((kind, detail) => {
       if (kind === "state") drawDisplay(cards.display);
       if (kind === "scan") drawScans(cards.scans);
       if (kind === "gamelog") drawEvents(cards.events);
@@ -54,7 +56,7 @@ export default {
       if (kind === "data" && detail === "status") fill(cards.status, "status", drawStatus);
       if (kind === "data" && detail === "goons") fill(cards.goons, "goons", drawGoons);
     });
-    return () => { clearInterval(timer); off(); };
+    return () => { clearInterval(timer); stop(); };
   },
 };
 

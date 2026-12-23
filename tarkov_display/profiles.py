@@ -111,6 +111,7 @@ class ScanConfig:
     down: int = 90
     scale: int = 2           # enlarge before OCR; small text reads better
     popup_seconds: float = 8.0
+    popup_scale: float = 1.0  # size of the popups shown in game (1 = normal)
     debug: bool = False      # save each capture and what was read
     # Hover price check (off unless you turn it on): check the item the mouse
     # rests on in Tarkov, after it has been still this many seconds.

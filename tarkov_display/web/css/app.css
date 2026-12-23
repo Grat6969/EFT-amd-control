@@ -490,6 +490,16 @@ code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; backg
 .map-card-body { padding: 11px 13px; }
 .map-card-name { font-family: var(--font-head); font-size: 16px; font-weight: 600; letter-spacing: .05em; }
 .map-card-meta { color: var(--text-2); font-size: 12px; display: flex; gap: 10px; margin: 2px 0 1px; }
+.map-line { display: none; }
+/* the compact Maps page (Settings → Layout, or the button on the page) */
+.compact .map-cards { display: flex; flex-wrap: wrap; gap: 6px; }
+.compact .map-card { border-radius: 8px; }
+.compact .map-card-body { padding: 4px 11px; }
+.compact .map-card-name { font-size: 13px; letter-spacing: .03em; }
+.compact .map-card-meta, .compact .map-card .small, .compact .map-about { display: none; }
+.compact .map-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.compact .map-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-left: auto; color: var(--text-2); font-size: 12.5px; }
+.compact .viewer { height: max(460px, calc(100vh - 358px)); }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .viewer { position: relative; height: 620px; background: #07090a; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); cursor: grab; touch-action: none; }
 .viewer.dragging { cursor: grabbing; }
@@ -497,6 +507,7 @@ code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; backg
 .viewer img.broken { display: none; }
 .viewer-tools { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 2; }
 .viewer-tools .btn { background: rgba(20,24,27,.85); }
+.map-size { font-family: var(--font-head); font-weight: 600; }
 .viewer-credit { position: absolute; left: 10px; bottom: 8px; font-size: 11.5px; color: var(--text-2); background: rgba(9,11,12,.75); padding: 3px 8px; border-radius: 6px; z-index: 2; }
 .viewer-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .boss-card { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
@@ -550,6 +561,8 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel-3)
 /* ---------- settings ---------- */
 .setting { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid #1b2025; }
 .setting:last-child { border-bottom: 0; }
+.setting.wide { flex-direction: column; align-items: stretch; gap: 8px; }
+.setting.wide .fchip:not(.on) { opacity: .6; }
 .setting-text { flex: 1; min-width: 0; }
 .setting-title { color: var(--text); font-weight: 500; }
 .setting-desc { color: var(--muted); font-size: 12.5px; }
@@ -573,7 +586,7 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel-3)
 .marker-pin svg circle { fill: #0b0d0e; }
 .marker-pin.editing svg, .marker-pin.moving svg { transform: scale(1.2); transform-origin: 50% 100%; }
 .marker-pin.moving svg { cursor: grabbing; }
-.marker-label { position: absolute; left: 14px; top: -22px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: #f1ead8; background: rgba(9,11,12,.82); border: 1px solid rgba(255,255,255,.08); padding: 2px 7px; border-radius: 6px; pointer-events: none; }
+.marker-label { font-size: 12px; color: #f1ead8; }
 .c-yellow { --pin: #e8c75a; } .c-red { --pin: #e3675e; } .c-green { --pin: #7dc480; }
 .c-blue { --pin: #66abd8; } .c-purple { --pin: #a98bd8; } .c-white { --pin: #ece6d6; }
 .marker-editor { position: absolute; z-index: 3; width: 290px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 8px; cursor: default; }
@@ -605,8 +618,7 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel-3)
 .quest-pin.sel { z-index: 2; }
 .quest-pin.sel .qp-dot { box-shadow: 0 0 0 2px #fff, 0 0 10px 2px var(--q); }
 .quest-pin.dim { opacity: .28; }
-.quest-pin .qp-label { position: absolute; left: 10px; top: -10px; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-size: 11.5px; font-weight: 600; color: var(--q); background: rgba(9,11,12,.84); border: 1px solid rgba(255,255,255,.08); padding: 1px 6px; border-radius: 5px; }
+.quest-pin .qp-label { font-weight: 600; color: var(--q); }
 .quest-info { position: absolute; left: 10px; top: 10px; z-index: 3; width: 300px; max-width: calc(100% - 20px); max-height: calc(100% - 60px); overflow: auto;
   background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 12px; cursor: default; display: flex; flex-direction: column; gap: 6px; }
 .quest-info[hidden] { display: none; }
@@ -697,9 +709,8 @@ body.popout #app { display: block; }
 .map-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .map-chips-label { color: var(--muted); font-size: 12px; margin-right: 2px; }
 .place-layer { position: absolute; inset: 0; pointer-events: none; }
-.place-pin { position: absolute; left: 0; top: 0; pointer-events: none; display: flex; align-items: center; gap: 4px; margin: -7px 0 0 -7px; }
-.place-pin .pp-dot { width: 14px; height: 14px; border-radius: 3px; border: 2px solid #0b0d10; box-shadow: 0 1px 3px rgba(0,0,0,.6); cursor: help; pointer-events: auto; }
-.place-pin .pp-label { font-size: 11px; color: #e8e2d0; text-shadow: 0 1px 2px #000, 0 0 4px #000; white-space: nowrap; pointer-events: none; }
+.place-pin { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.place-pin .pp-dot { position: absolute; transform: translate(-50%, -50%); width: 14px; height: 14px; border-radius: 3px; border: 2px solid #0b0d10; box-shadow: 0 1px 3px rgba(0,0,0,.6); cursor: help; pointer-events: auto; }
 .place-pin.extract .pp-dot { background: #6fbf73; }
 .place-pin.extract.f-scav .pp-dot { background: #c9b27c; }
 .place-pin.extract.f-shared .pp-dot, .place-pin.extract.f-all .pp-dot { background: #8fd0c8; }
@@ -713,15 +724,26 @@ body.popout #app { display: block; }
 .place-pin.btr .pp-dot { background: #9c88d6; }
 .place-pin.you .pp-dot { background: #ff4d6a; border-radius: 50%; width: 16px; height: 16px; animation: you-pulse 1.6s ease-out infinite; }
 
-/* Names next to markers: only the kinds picked under Names (n-… on the viewer), or the marker you point at. */
-.qp-label, .pp-label, .marker-label { display: none; }
+/* Names next to markers. Only the kinds picked under Names show (n-… on the viewer), and the marker you
+   point at. maps.js picks the side (data-side) and leaves out names with no room (crowded). */
+.map-name { display: none; position: absolute; left: 0; top: 0; max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  font-size: 11.5px; color: #e8e2d0; background: rgba(9,11,12,.8); border: 1px solid rgba(255,255,255,.08); padding: 1px 6px; border-radius: 5px;
+  transform: translate(12px, -50%); }
+[data-side="left"] > .map-name { transform: translate(calc(-100% - 12px), -50%); }
+[data-side="above"] > .map-name { transform: translate(-50%, calc(-100% - 10px)); }
+[data-side="below"] > .map-name { transform: translate(-50%, 10px); }
+.marker-pin > .map-name { transform: translate(15px, calc(-50% - 14px)); }
+.marker-pin[data-side="left"] > .map-name { transform: translate(calc(-100% - 15px), calc(-50% - 14px)); }
+.marker-pin[data-side="above"] > .map-name { transform: translate(-50%, calc(-100% - 28px)); }
+.marker-pin[data-side="below"] > .map-name { transform: translate(-50%, 3px); }
 .viewer.n-quest .qp-label,
 .viewer.n-key .place-pin:is(.mine, .lock) .pp-label,
 .viewer.n-exit .place-pin:is(.extract, .transit, .btr) .pp-label,
 .viewer.n-note .marker-label,
 .viewer:is(.n-quest, .n-key, .n-exit, .n-note) .place-pin.you .pp-label,
-.quest-pin:hover .qp-label, .place-pin:hover .pp-label, .marker-pin:hover .marker-label { display: block; }
-.quest-pin:hover .qp-label, .marker-pin:hover .marker-label { max-width: none; }
+.viewer :is(.quest-pin, .place-pin, .marker-pin):hover > .map-name { display: block; }
+.crowded > .map-name { visibility: hidden; }
+:hover > .map-name { visibility: visible; max-width: none; }
 .quest-pin:hover, .marker-pin:hover, .place-pin:hover, .quest-layer:hover, .marker-layer:hover { z-index: 3; }
 @keyframes you-pulse { 0% { box-shadow: 0 0 0 0 rgba(255,77,106,.7); } 100% { box-shadow: 0 0 0 14px rgba(255,77,106,0); } }
 

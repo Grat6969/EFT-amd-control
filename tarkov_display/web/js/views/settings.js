@@ -1,6 +1,7 @@
 import { api, badge, button, card, ext, fmt, h, icon, loading, mount, segmented, select, toast, toggle } from "../lib.js";
+import { ALWAYS, compactMaps, hidden, HOME_CARDS, PAGES, setCompactMaps, setShown, setStart, START_LAST, startChoice } from "../layout.js";
 import { logsCard, profileCard, syncCard, trackerCard } from "../link.js";
-import { on, setProgress, store } from "../store.js";
+import { dataset, on, peek, setProgress, store } from "../store.js";
 
 const NAMES = {
   prices: "Prices (flea + traders)", tasks: "Quests", hideout: "Hideout", barters: "Barters", crafts: "Crafts", ammo: "Ammo",
@@ -13,9 +14,42 @@ function setting(title, desc, control) {
   return h("div.setting", h("div.setting-text", h("div.setting-title", title), desc ? h("div.setting-desc", desc) : null), control);
 }
 
+// What the window shows (layout.js): on chips are shown, the others hidden.
+function layoutCard() {
+  const box = h("div");
+  const wide = (title, desc, control) => h("div.setting.wide", h("div.setting-text", h("div.setting-title", title), h("div.setting-desc", desc)), control);
+  const chips = (kind, options, atLeastOne) => {
+    const off = hidden(kind);
+    return h("div.filters", options.map(([id, label]) => h("button.fchip" + (off.has(id) ? "" : ".on"), {
+      type: "button", "aria-pressed": String(!off.has(id)), title: off.has(id) ? "Hidden. Click to show it" : "Shown. Click to hide it",
+      onclick: () => {
+        if (atLeastOne && !off.has(id) && options.filter(([x]) => !off.has(x)).length === 1) return toast(atLeastOne);
+        setShown(kind, id, off.has(id));
+        draw();
+      },
+    }, label)));
+  };
+  const draw = () => {
+    const maps = (peek("maps") || []).filter((m) => m.normalizedName).sort((a, b) => a.name.localeCompare(b.name));
+    mount(box,
+      setting("Open on", "The page you see when the app starts.",
+        select([...PAGES.map(([id, label]) => [id, label]), [START_LAST, "The page I had open last"]], startChoice(), setStart)),
+      setting("Maps page", "Compact has small map buttons and one line about the map, so the map itself fits in the window.",
+        segmented([["full", "Full"], ["compact", "Compact"]], compactMaps() ? "compact" : "full", (v) => { setCompactMaps(v === "compact"); draw(); })),
+      wide("Sidebar", "Click a page to hide it, or to bring it back. Hidden pages still open from the search box (Ctrl+K): type the page's name.",
+        chips("pages", PAGES.filter(([id]) => id !== ALWAYS))),
+      wide("Home", "The cards on the Home page.", chips("home", HOME_CARDS)),
+      wide("Maps", "The maps listed on the Maps, Raid plan and Keys pages. One you hide still shows up when you load into it, or have a quest pinned there.",
+        maps.length ? chips("maps", maps.map((m) => [m.normalizedName, m.name]), "Keep at least one map.") : h("div.muted.small", "Loading the maps…")));
+  };
+  draw();
+  if (!peek("maps")) dataset("maps").then(draw).catch(() => {});
+  return box;
+}
+
 export default {
   title: "Settings",
-  subtitle: "Game mode, your profile, data, updates and backups",
+  subtitle: "Game mode, your profile, layout, data, updates and backups",
   render(root) {
     const updateBox = h("div");
     const dataBox = h("div");
@@ -149,6 +183,7 @@ export default {
       h("div.grid.cols-2",
         card("You", profileBox),
         card("Updates", updateBox)),
+      card("Layout", layoutCard(), { sub: "what this window shows" }),
       h("div.grid.cols-2",
         card("Game log reader", logsCard(), { sub: "off until you turn it on" }),
         card("TarkovTracker", trackerCard(), { sub: "import your progress" })),
