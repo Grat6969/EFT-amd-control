@@ -245,6 +245,18 @@ for k, (name, norm, players, duration) in enumerate(MAP_NAMES):
         },
     })
 
+# Where Customs' extracts, doors, spawns and BTR stops are (x, z), so its map shows every layer.
+_customs = MAPS[0]
+for _x, (_px, _pz) in zip(_customs["extracts"] + _customs["transits"] + _customs["locks"], [
+        (640, -120), (-330, -60), (310, -190), (-310, 150), (560, 130), (60, -20), (-120, 60), (-340, 40),
+        (205, 150), (215, 158), (400, 60)]):
+    _x["position"] = {"x": _px, "y": 1.0, "z": _pz}
+_customs["locks"] += [{"lockType": "door", "needsPower": False, "key": ref("Factory"), "position": {"x": x, "y": 1.0, "z": z}}
+                      for x, z in ((120, 40), (95, 52))]  # one key, two doors
+_customs["spawns"] = [{"categories": ["player"], "sides": ["pmc"], "zoneName": f"Zone{n}", "position": {"x": x, "y": 1.0, "z": z}}
+                      for n, (x, z) in enumerate([(600, 0), (500, -100), (-300, 0), (-200, 100)])]
+_customs["btrStops"] = [{"name": "New gas station stop", "position": {"x": 20, "y": 1.0, "z": -90}}]
+
 QUESTS = []
 
 

@@ -109,7 +109,7 @@ stored in `%APPDATA%\TarkovDisplay` and are kept.
 | **Hideout** | Set each station's level; see what the next upgrade (or all of them) needs and the cost to finish |
 | **Needed items** | Everything your unfinished quests and hideout still need, found-in-raid counts, a "have" counter for each item, and the cost to buy the rest |
 | **Achievements** | All achievements with rarity and how many players have them; tick off yours |
-| **Maps** | Extracts (red ring = an open quest needs it, e.g. Information Source's car exits), transits, locked doors, PMC spawns and BTR stops as switchable layers; a marker for every quest's objectives on its map, named and coloured per quest (see [Quest markers](#quest-markers)), zoomable 2D/3D map images, your own markers and notes (right-click to add, drag to move, **Pop out** for a separate window), bosses with spawn chances, extracts by faction, every locked door with its key's price and whether a quest needs it, transits and hazards |
+| **Maps** | Extracts (red ring = an open quest needs it, e.g. Information Source's car exits), transits, locked doors, PMC spawns and BTR stops as switchable layers, with the names you pick (or none) written next to them; a marker for every quest's objectives on its map, named and coloured per quest (see [Quest markers](#quest-markers)), zoomable 2D/3D map images, your own markers and notes (right-click to add, drag to move, **Pop out** for a separate window), bosses with spawn chances, extracts by faction, every locked door with its key's price and whether a quest needs it, transits and hazards |
 | **Keys** | The keys for a map, best first: marked rooms, keys your open quests need, then by the loot near each door (safes, weapon boxes, valuable loose loot spawns) down to doors with little behind them, with prices. Tick the keys you have, add one you just found by name, or read them off a screenshot of your key tool (see [Keys](#keys)). **My keys** lists yours and the maps they open |
 | **Bosses** | Health per body part, where and how often they spawn, escorts, likely gear |
 | **Traders** | Your loyalty level and reputation with each trader (so quests you can't take yet stay locked), a Road to Lightkeeper checklist, restock countdowns, loyalty level requirements, everything each trader sells |
@@ -170,6 +170,9 @@ objective on that map, as tarkov.dev's interactive map has them:
   item can be (some items have several possible spots).
 - Each marker is named with its quest, and every quest on the map has its own colour.
   A spot on another floor says which (for example "2nd Floor", "Underground").
+- **Names** above the map picks which names are written on it: **Quests**, **Keys**,
+  **Extracts** (with transits and BTR stops), **Notes** (on your own markers), any mix of
+  them, or **None**. Pointing at a marker shows its name either way.
 - Choose which quests to show: **Raid plan** (your pinned quests), **Available now**,
   **Not done** (the default), **All quests** or **Off**. Objectives you've ticked off
   drop off the map.
@@ -547,7 +550,9 @@ python -m pytest
 python -m tests.demo        # run the app with made-up data on http://127.0.0.1:47999/
 ```
 
-The tests use fake tarkov.dev responses, so they run on any OS without internet. Set
+The tests use fake tarkov.dev responses, so they run on any OS without internet. The ones
+that open the window in a browser (`tests/test_ui.py`) also need Playwright and are skipped
+without it. Set
 `TARKOV_SCHEMA` to tarkov-api's `schema-static.mjs` to also check every query against
 tarkov.dev's schema.
 

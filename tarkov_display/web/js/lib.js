@@ -127,6 +127,12 @@ export const local = {
   set(key, value) {
     try { localStorage.setItem("tc." + key, JSON.stringify(value)); } catch { /* private mode */ }
   },
+  // fn(key) when another RaidReady window (the popped-out map) changes something; gives the way to stop.
+  watch(fn) {
+    const heard = (e) => { if (e.key?.startsWith("tc.")) fn(e.key.slice(3)); };
+    window.addEventListener("storage", heard);
+    return () => window.removeEventListener("storage", heard);
+  },
 };
 
 // -- icons -------------------------------------------------------------------

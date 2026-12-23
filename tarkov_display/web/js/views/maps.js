@@ -13,6 +13,22 @@ const redrawQuests = (why) => { for (const fn of [...questLive]) fn(why); };
 const COLORS = ["yellow", "red", "green", "blue", "purple", "white"];
 const POPOUT_SIZE = "popup,width=980,height=820";
 
+// Names next to the markers: you pick which kinds show. Pointing at a marker
+// shows its name whatever you picked.
+const NAMES = [
+  ["quest", "Quests", "Quest names"],
+  ["key", "Keys", "Names of the keys you have, and of the other locked doors when they're shown"],
+  ["exit", "Extracts", "Names of extracts, transits and BTR stops"],
+  ["note", "Notes", "The notes on your own markers"],
+];
+const NAME_LAYERS = { key: ["mine", "lock"], exit: ["extract", "transit", "btr"] };
+let hiddenNames = null;  // what "None" took away, so pressing it again brings that back
+function savedNames() {
+  const saved = local.get("map.names", null) || {};
+  const before = local.get("map.labels", true) !== false;  // up to 1.18.0: one Labels switch for everything
+  return Object.fromEntries(NAMES.map(([k]) => [k, typeof saved[k] === "boolean" ? saved[k] : before]));
+}
+
 // -- quest markers --------------------------------------------------------------------------
 // Placed by the app (questmap.py) on tarkov.dev's drawing of the map, the only
 // map picture that comes with the game's coordinates.
@@ -253,7 +269,8 @@ function mapImage(m, all, { popout = false, picker = null, imageKey, quest: ques
     }) : null;
     let data = null, picture = null;
     if (image.quest) {
-      mount(holder, h("div.toolbar.map-bar", picker, choose), h("div.viewer" + (popout ? ".tall" : ""), h("div.viewer-msg", h("span", h("span.spinner"), " Placing quest markers…"))));
+      mount(holder, h("div.map-main", h("div.toolbar.map-bar", picker, choose),
+        h("div.viewer" + (popout ? ".tall" : ""), h("div.viewer-msg", h("span", h("span.spinner"), " Placing quest markers…")))));
       try {
         // The quests too: which are done, pinned or available decides what's drawn.
         [data] = await Promise.all([loadQuestMap(m.normalizedName), dataset("tasks").catch(() => null)]);
@@ -304,15 +321,16 @@ function mapImage(m, all, { popout = false, picker = null, imageKey, quest: ques
       view.onSelect = () => { const [filter, list] = shown(); drawQuestPanel(panel, m, data, list, filter, view, pickFilter); };
     }
     mount(holder,
-      h("div.toolbar.map-bar",
-        picker,
-        choose,
-        filterBox,
-        h("span.grow"),
-        view.controls,
-        popout ? null : button("Pop out", popOut, { iconName: "external", title: "Open this map in its own window" })),
-      data && (data.places?.length || data.you) ? view.layerBar : null,
-      view.box,
+      h("div.map-main",
+        h("div.toolbar.map-bar",
+          picker,
+          choose,
+          filterBox,
+          h("span.grow"),
+          view.controls,
+          popout ? null : button("Pop out", popOut, { iconName: "external", title: "Open this map in its own window" })),
+        data ? h("div.map-options", data.places?.length || data.you ? view.layerBar : null, view.namesBar) : null,
+        view.box),
       panel || (questImage ? h("div.note.quest-hint", icon("info", 16), h("div",
         "Quest markers are on the Quests map: tarkov.dev's drawing of ", m.name, " comes with the game's coordinates, so they land in the right place. ",
         button("Show quest markers", () => { current = 0; local.set(`mapimage.${m.normalizedName}`, images[0].key); draw(); }, { kind: "small" }))) : null),
@@ -401,7 +419,7 @@ const firstLine = (note) => (note || "").split("\n")[0];
 function viewer(image, { popout = false, picture: given = null } = {}) {
   let scale = 1, tx = 0, ty = 0, minScale = 0.05;
   let adding = false, editing = null;
-  let labels = local.get("map.labels", true);
+  const names = savedNames();
   let quests = [];
   const tiles = given?.kind === "tiles" ? given.tiles : null;
   let picture;
@@ -448,10 +466,9 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
   };
 
   const addBtn = button("Add marker", () => setAdding(!adding), { iconName: "plus", title: "Then click the map. Or right-click the map at any time." });
-  const labelBtn = button("Labels", () => {
-    labels = !labels; local.set("map.labels", labels); drawPins(); drawQuests(); drawPlaces(); labelBtn.classList.toggle("on", labels);
-  }, { iconName: "eye", title: "Show notes and quest names next to markers" });
-  labelBtn.classList.toggle("on", labels);
+  // The player-made pictures only have your own markers, so just their notes to show or hide.
+  const notesBtn = given ? null : button("Notes", () => setNames({ note: !names.note }),
+    { iconName: "eye", title: "Show your notes next to your markers" });
   const setAdding = (on) => { adding = on; addBtn.classList.toggle("primary", on); box.classList.toggle("adding", on); };
 
   function drawPins() {
@@ -461,7 +478,7 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
         { dataset: { id: mk.id, x: mk.x, y: mk.y }, title: mk.note || "No note. Click to add one." },
         h("svg", { viewBox: "0 0 24 24", width: 26, height: 26, "aria-hidden": "true" },
           h("path", { d: "M12 22s7-6.3 7-12a7 7 0 0 0-14 0c0 5.7 7 12 7 12z" }), h("circle", { cx: 12, cy: 10, r: 2.6 })),
-        labels && mk.note ? h("span.marker-label", firstLine(mk.note)) : null);
+        mk.note ? h("span.marker-label", firstLine(mk.note)) : null);
       pinDrag(pin, mk);
       return pin;
     }));
@@ -476,14 +493,48 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
     ["lock", "Locked doors", "key"], ["spawn", "PMC spawns", "raid"], ["btr", "BTR stops", "signal"], ["you", "You", "pin"]];
   // A locked door whose key you've ticked on the Keys page is one of "My keys".
   const kindOf = (p) => (p.kind === "lock" && p.keyId && (store.progress?.owned || {})[p.keyId] ? "mine" : p.kind);
-  const layerBar = h("div.place-toggles");
+  const chip = (label, isOn, onclick, title, ic) => h("button.btn.small.ghost" + (isOn ? ".on" : ""),
+    { type: "button", title, onclick, "aria-pressed": String(isOn) }, ic ? icon(ic, 14) : null, h("span", label));
+  const layerBar = h("div.map-chips.place-toggles");
   function drawLayerBar() {
     const have = new Set(places.map(kindOf));
     if (you) have.add("you");
-    mount(layerBar, LAYERS.filter(([k]) => have.has(k)).map(([k, label, ic]) =>
-      h("button.btn.small.ghost" + (layerOn[k] ? ".on" : ""), { type: "button", title: `Show ${label.toLowerCase()} on the map`,
-        onclick: () => { layerOn[k] = !layerOn[k]; local.set("map.layers", layerOn); drawLayerBar(); drawPlaces(); } },
-      icon(ic, 14), h("span", label))));
+    mount(layerBar, h("span.map-chips-label", "Show"), LAYERS.filter(([k]) => have.has(k)).map(([k, label, ic]) =>
+      chip(label, !!layerOn[k], () => setLayer(k, !layerOn[k]), `Show ${label.toLowerCase()} on the map`, ic)));
+  }
+  function setLayer(k, value) {
+    layerOn[k] = value;
+    local.set("map.layers", layerOn);
+    drawLayerBar();
+    drawPlaces();
+  }
+
+  // -- names: which kinds are written next to their markers (app.css shows and hides them) --
+  const namesBar = h("div.map-chips.map-names");
+  const allNames = (value) => Object.fromEntries(NAMES.map(([k]) => [k, value]));
+  function drawNames() {
+    for (const [k] of NAMES) box.classList.toggle("n-" + k, names[k]);
+    notesBtn?.classList.toggle("on", names.note);
+    const none = !NAMES.some(([k]) => names[k]);
+    mount(namesBar, h("span.map-chips-label", "Names"),
+      NAMES.map(([k, label, title]) => chip(label, names[k], () => pickName(k), title)),
+      chip("None", none, () => {
+        const had = { ...names };
+        setNames(none ? hiddenNames || allNames(true) : allNames(false));
+        hiddenNames = none ? null : had;
+      }, none ? "Bring the names back" : "No names on the map. Point at a marker to see its name"));
+  }
+  function setNames(change) {
+    Object.assign(names, change);
+    local.set("map.names", names);
+    drawNames();
+  }
+  function pickName(k) {
+    hiddenNames = null;
+    setNames({ [k]: !names[k] });
+    // Asking for names of something that isn't on the map puts it there too.
+    const layers = NAME_LAYERS[k];
+    if (names[k] && layers && !layers.some((l) => layerOn[l])) setLayer(layers[0], true);
   }
   function drawPlaces() {
     const shown = places.filter((p) => layerOn[kindOf(p)]);
@@ -494,7 +545,7 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
         p.sides?.length ? `Spawn: ${p.sides.join(", ")}` : null, p.floor || null].filter(Boolean).join("\n");
       return h("div.place-pin." + kind + (p.quest ? ".quest" : "") + (p.faction ? ".f-" + p.faction.toLowerCase() : ""),
         { dataset: { x: p.x, y: p.y }, title: tip },
-        h("span.pp-dot"), (labels || kind === "mine") && p.kind !== "spawn" ? h("span.pp-label", p.name) : null);
+        h("span.pp-dot"), p.kind !== "spawn" ? h("span.pp-label", p.name) : null);
     });
     if (you && layerOn.you) {
       pins.push(h("div.place-pin.you", { dataset: { x: you.x, y: you.y },
@@ -525,7 +576,7 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
       const pin = h("div.quest-pin" + (mk.kind === "item" ? ".item" : "") + (dim(q) ? ".dim" : "") + (api_.selected === q.id ? ".sel" : ""),
         { dataset: { x: mk.x, y: mk.y }, style: `--q: ${q.color}` },
         h("span.qp-dot", { title: tip }),
-        labels ? h("span.qp-label", q.name + (mk.floor ? ` · ${mk.floor}` : "")) : null);
+        h("span.qp-label", q.name + (mk.floor ? ` · ${mk.floor}` : "")));
       pin.firstChild.addEventListener("click", (e) => { e.stopPropagation(); selectQuest(q, mk); });
       return pin;
     })));
@@ -806,9 +857,16 @@ function viewer(image, { popout = false, picture: given = null } = {}) {
     if (!box.isConnected) offKeys();
     else if (kind === "progress") { drawLayerBar(); drawPlaces(); }
   });
+  // Names and layers picked in the other window (the app, or its popped-out map) change here too.
+  const offOther = local.watch((key) => {
+    if (!box.isConnected) offOther();
+    else if (key === "map.names") { Object.assign(names, savedNames()); drawNames(); }
+    else if (key === "map.layers") { Object.assign(layerOn, local.get("map.layers", {})); drawLayerBar(); drawPlaces(); }
+  });
   drawPins();
+  drawNames();
   return Object.assign(api_, {
-    box, controls: h("div.map-marker-tools", addBtn, labelBtn), focus, layerBar,
+    box, controls: h("div.map-marker-tools", addBtn, notesBtn), focus, layerBar, namesBar,
     setQuests(list) { quests = list || []; drawQuests(); },
     setPlaces(list, me) { places = list || []; you = me || null; drawLayerBar(); drawPlaces(); },
     focusQuest(id) { if (ready) focusQuest(id); else pending = () => focusQuest(id); },

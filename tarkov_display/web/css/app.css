@@ -98,19 +98,22 @@ button, input, select { font: inherit; color: inherit; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar {
+  /* Above the page: its blur makes it a layer of its own, so without a z-index the search results
+     hanging from it were painted under anything positioned on the page (map cards, table headers). */
+  position: relative; z-index: 20;
   display: flex; align-items: center; gap: 18px; padding: 16px 26px 14px;
   border-bottom: 1px solid var(--line); background: rgba(9, 11, 12, 0.6); backdrop-filter: blur(6px);
 }
 .titles { min-width: 0; flex: 1; }
 .titles h1 { margin: 0; font-family: var(--font-head); font-size: 22px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
 .page-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.content { flex: 1; overflow-y: auto; padding: 22px 26px 40px; }
+.content { flex: 1; overflow-y: auto; padding: 22px 26px 40px; isolation: isolate; } /* no z-index on a page reaches past it */
 .view { max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 
 /* ---------- header widgets ---------- */
 .gsearch { position: relative; width: min(420px, 34vw); display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; color: var(--muted); }
 .gsearch:focus-within { border-color: var(--accent-2); box-shadow: 0 0 0 3px var(--accent-soft); }
-.gsearch input { flex: 1; background: none; border: 0; outline: 0; padding: 9px 0; color: var(--text); min-width: 0; }
+.gsearch input[type="search"] { flex: 1; background: none; border: 0; border-radius: 0; box-shadow: none; outline: 0; padding: 9px 0; color: var(--text); min-width: 0; }
 .gs-results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; display: none; z-index: 30; max-height: 60vh; overflow: auto; }
 .gs-results.open { display: block; }
 .gs-row { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; padding: 7px 8px; border-radius: 8px; text-align: left; cursor: pointer; }
@@ -628,7 +631,8 @@ kbd { font-family: var(--font-head); font-size: 12px; background: var(--panel-3)
 /* the popped-out map window */
 body.popout #app { display: block; }
 .popout-content { height: 100vh; padding: 10px 12px 16px; }
-.viewer.tall { height: calc(100vh - 74px); min-height: 300px; }
+.popout-map .map-main { display: flex; flex-direction: column; height: calc(100vh - 26px); min-height: 420px; }
+.viewer.tall { flex: 1; height: auto; min-height: 300px; }
 .map-bar .grow, .marker-editor-actions .grow { flex: 1; }
 
 /* hover price check status (Display page) */
@@ -689,10 +693,12 @@ body.popout #app { display: block; }
 .tclock .tnight { color: var(--info); }
 
 /* Map layers: extracts, transits, doors, spawns, BTR, you (views/maps.js) */
-.place-toggles { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.map-options { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin: 0 0 8px; }
+.map-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.map-chips-label { color: var(--muted); font-size: 12px; margin-right: 2px; }
 .place-layer { position: absolute; inset: 0; pointer-events: none; }
-.place-pin { position: absolute; left: 0; top: 0; pointer-events: auto; display: flex; align-items: center; gap: 4px; margin: -7px 0 0 -7px; }
-.place-pin .pp-dot { width: 14px; height: 14px; border-radius: 3px; border: 2px solid #0b0d10; box-shadow: 0 1px 3px rgba(0,0,0,.6); cursor: help; }
+.place-pin { position: absolute; left: 0; top: 0; pointer-events: none; display: flex; align-items: center; gap: 4px; margin: -7px 0 0 -7px; }
+.place-pin .pp-dot { width: 14px; height: 14px; border-radius: 3px; border: 2px solid #0b0d10; box-shadow: 0 1px 3px rgba(0,0,0,.6); cursor: help; pointer-events: auto; }
 .place-pin .pp-label { font-size: 11px; color: #e8e2d0; text-shadow: 0 1px 2px #000, 0 0 4px #000; white-space: nowrap; pointer-events: none; }
 .place-pin.extract .pp-dot { background: #6fbf73; }
 .place-pin.extract.f-scav .pp-dot { background: #c9b27c; }
@@ -706,6 +712,17 @@ body.popout #app { display: block; }
 .place-pin.spawn .pp-dot { background: rgba(255,255,255,.75); width: 9px; height: 9px; border-radius: 50%; }
 .place-pin.btr .pp-dot { background: #9c88d6; }
 .place-pin.you .pp-dot { background: #ff4d6a; border-radius: 50%; width: 16px; height: 16px; animation: you-pulse 1.6s ease-out infinite; }
+
+/* Names next to markers: only the kinds picked under Names (n-… on the viewer), or the marker you point at. */
+.qp-label, .pp-label, .marker-label { display: none; }
+.viewer.n-quest .qp-label,
+.viewer.n-key .place-pin:is(.mine, .lock) .pp-label,
+.viewer.n-exit .place-pin:is(.extract, .transit, .btr) .pp-label,
+.viewer.n-note .marker-label,
+.viewer:is(.n-quest, .n-key, .n-exit, .n-note) .place-pin.you .pp-label,
+.quest-pin:hover .qp-label, .place-pin:hover .pp-label, .marker-pin:hover .marker-label { display: block; }
+.quest-pin:hover .qp-label, .marker-pin:hover .marker-label { max-width: none; }
+.quest-pin:hover, .marker-pin:hover, .place-pin:hover, .quest-layer:hover, .marker-layer:hover { z-index: 3; }
 @keyframes you-pulse { 0% { box-shadow: 0 0 0 0 rgba(255,77,106,.7); } 100% { box-shadow: 0 0 0 14px rgba(255,77,106,0); } }
 
 /* ---------- keys ---------- */
