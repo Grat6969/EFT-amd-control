@@ -258,6 +258,57 @@ def test_insurance_names_the_map(raid):
     assert len(raid.said("insurance")) == 1
 
 
+def test_catches_up_on_sessions_it_was_not_open_for(web, tmp_path):  # noqa: F811
+    import os
+
+    from test_gamelogs import append, line, make_session, quest
+
+    now = datetime.now()
+
+    def session(name, days, *lines):
+        when = now - timedelta(days=days)
+        app, notes = make_session(tmp_path / "Logs", name)
+        day = when.strftime("%Y-%m-%d")
+        append(app, line("10:00:00", "application", "Session mode: Regular", day, ""))
+        append(notes, "".join(quest(t, demo_task(q)["id"], status, day) for t, q, status in lines))
+        for f in (app, notes):
+            os.utime(f, (when.timestamp(), when.timestamp()))
+
+    session("log_2026.12.01_10-00-00_1", 9, ("10:10:00", "Shootout Picnic", 12))  # before RaidReady was last open
+    session("log_2026.12.05_10-00-00_1", 4, ("10:10:00", "Bad Rep Evidence", 10), ("10:20:00", "Checking", 10), ("10:50:00", "Bad Rep Evidence", 12))
+    session("log_2026.12.06_10-00-00_1", 3, ("10:10:00", "Two-Map Delivery", 10))
+    session("log_2026.12.09_10-00-00_1", 0, ("00:00:01", "Unplaced Stashes", 10))  # the newest: read as always
+
+    logs = web.app.config.logs
+    logs.path, logs.enabled = str(tmp_path / "Logs"), True
+    web.link.start_logs()  # the first time with this version: nothing to catch up on, only from now on
+    time.sleep(0.3)
+    assert demo_task("Checking")["id"] not in web.progress.snapshot()["accepted"] and logs.read_at > time.time() - 5
+    web.link.stop_logs()
+
+    logs.read_at = (now - timedelta(days=6)).timestamp()
+    web.link.start_logs()
+    for _ in range(100):
+        said = [d for e, d in web.published if e == "gamelog" and d["kind"] == "caught_up"]
+        if said:
+            break
+        time.sleep(0.05)
+    snap = web.progress.snapshot()
+    ids = lambda *names: {demo_task(n)["id"] for n in names}  # noqa: E731
+    assert ids("Bad Rep Evidence") <= set(snap["tasks"]) and not ids("Shootout Picnic") & set(snap["tasks"])
+    assert ids("Checking", "Two-Map Delivery", "Unplaced Stashes") == set(snap["accepted"])
+    # Checking needs Debut finished, so that's one of the two.
+    assert (said[0]["finished"], said[0]["started"], said[0]["failed"]) == (2, 2, 0)
+    web.link.stop_logs()
+
+    # Nothing new since: nothing said.
+    web.published.clear()
+    logs.read_at = (now - timedelta(days=6)).timestamp()
+    web.link.start_logs()
+    time.sleep(0.6)
+    assert not [d for e, d in web.published if e == "gamelog"]
+
+
 def test_sounds_are_real_wav_files():
     import io
     import wave

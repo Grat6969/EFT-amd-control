@@ -30,6 +30,11 @@ export function describeEvent(e) {
       return { icon: "refresh", text: `Started over: ${(e.quests || []).join(", ")}`, sub: "has to be done in one raid, and wasn't" };
     case "raid_starting": case "raid_started":
       return { icon: "raid", text: `Your raid${e.name ? ` on ${e.name}` : ""} is starting`, sub: "" };
+    case "caught_up": {
+      const n = (k, word) => (e[k] ? `${e[k]} quest${e[k] === 1 ? "" : "s"} ${word}` : null);
+      return { icon: "check", kind: "good", text: "Caught up on what you did while RaidReady was closed",
+        sub: [n("finished", "finished"), n("started", "taken"), n("failed", "failed")].filter(Boolean).join(" · ") };
+    }
     case "scav_ready":
       return { icon: "skull", kind: "good", text: "Your Scav is ready", sub: "" };
     case "insurance":

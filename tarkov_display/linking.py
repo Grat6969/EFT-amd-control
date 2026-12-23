@@ -25,6 +25,7 @@ MODE_NAMES = {"regular": "PvP", "pve": "PvE", "seasonal": "seasonal"}
 RAID_MAX = 2 * 3600  # seconds after loading in that a raid counts as over even if the logs never said so
 OVERTIME = 10 * 60   # ... or this long after its clock ran out, when it's known when it started
 RECAPS = 3           # raids whose quest parts can wait to be ticked
+READ_NOTE_EVERY = 300  # seconds between notes of how far the logs have been followed
 END_GAP = 180        # a raid's end shows up twice (connection closed, then UserMatchOver): count it once
 
 
@@ -150,15 +151,54 @@ class GameLink:
         if not self.folder:
             log.info("Game log reader: Tarkov's Logs folder wasn't found")
             return
+        since, self.cfg.logs.read_at = self.cfg.logs.read_at, time.time()
         self.follower = gamelogs.LogFollower(self.folder, self._on_event)
         self.follower.start()
+        if since:
+            threading.Thread(target=self._catch_up, args=(self.folder, since), name="CatchUp", daemon=True).start()
         if self.cfg.logs.screenshots:
             self.shots = screenshots.ScreenshotWatcher(screenshots.default_folder(), self._on_position)
             self.shots.start()
 
+    def _catch_up(self, folder: Path, since: float) -> None:
+        """Quests from the time RaidReady wasn't open: game sessions it never
+        saw, or closed in the middle of."""
+        try:
+            events = [ev for ev in gamelogs.quests_since(folder, since) if ev.mode in GAME_MODES]
+            modes = {ev.mode for ev in events}
+            before = {mode: self.progress_for(mode).snapshot() for mode in modes}
+            for ev in events:
+                quest, status = ev.data["questId"], ev.data["status"]
+                if status == "finished":
+                    new = self.finish_quests(ev.mode, [quest])
+                else:
+                    new = self.set_quest_status(ev.mode, [quest], "accepted" if status == "started" else "failed")
+                if new:
+                    self.push_completed(ev.mode, new)
+            count = {"finished": 0, "started": 0, "failed": 0}
+            for mode in modes:
+                after = self.progress_for(mode).snapshot()
+                for key, what in (("tasks", "finished"), ("accepted", "started"), ("failed", "failed")):
+                    count[what] += len(set(after[key]) - set(before[mode][key]))
+        except Exception:
+            log.exception("couldn't catch up on the game's logs")
+            return
+        if any(count.values()):
+            log.info("Caught up on the game's logs since RaidReady was last open: %s", count)
+            payload = {"kind": "caught_up", "time": time.strftime("%Y-%m-%d %H:%M:%S"), **count}
+            self.events.appendleft(payload)
+            self.web.publish("gamelog", payload)
+
+    def note_read(self, save: bool = False) -> None:
+        """Remember how far the logs have been followed."""
+        if self.follower and self.follower.session and (save or time.time() - self.cfg.logs.read_at > READ_NOTE_EVERY):
+            self.cfg.logs.read_at = time.time()
+            self.web.app.save()
+
     def stop_logs(self) -> None:
         if self.follower:
             self.follower.stop()
+            self.note_read(save=True)
             self.follower = None
         if self.shots:
             self.shots.stop()

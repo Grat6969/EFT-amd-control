@@ -140,6 +140,7 @@ class LogsConfig:
     sound_raid: bool = True  # a sound when a raid is about to start and Tarkov isn't the window in front
     sound_scav: bool = True  # ... and when your Scav is ready
     levels_checked: List[str] = field(default_factory=list)  # game modes whose level versions before 1.20 could have misread, looked at
+    read_at: float = 0.0     # when RaidReady last followed the logs; it catches up from there
     scav_minutes: int = 0    # your Scav cooldown as the game shows it (0 = no timer)
     scav_started: float = 0.0  # when your last Scav raid started (from the logs)
 

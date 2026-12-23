@@ -448,28 +448,51 @@ def _read_head(path: Path, limit: int) -> str:
         return ""
 
 
+def session_quests(session: Path) -> Optional[List[Event]]:
+    """Quests started, failed and finished in one session, oldest first, each
+    with its game mode. None for a session the game didn't get going in."""
+    files = log_files(session)
+    modes = []  # (time, mode) in the order they were chosen
+    for path in (p for p in files if "application" in p.name.lower()):
+        modes += [(ev.time, ev.mode) for ev in parse_text(_read_head(path, APP_LOG_SCAN_BYTES)) if ev.kind == "mode"]
+    modes.sort()
+    quests = []
+    for path in (p for p in files if "notifications" in p.name.lower()):
+        quests += [ev for ev in parse_text(_read_head(path, NOTIFICATION_SCAN_BYTES)) if ev.kind == "quest"]
+    if not quests and not modes:
+        return None
+    quests.sort(key=lambda e: e.time)
+    for ev in quests:
+        earlier = [m for t, m in modes if t <= ev.time]
+        ev.mode = earlier[-1] if earlier else (modes[0][1] if modes else "regular")
+    return quests
+
+
+def quests_since(folder: Path, since: float) -> List[Event]:
+    """Quest events after a moment (seconds since 1970), oldest first, from
+    every session but the newest: that one LogFollower reads itself."""
+    from datetime import datetime
+
+    after = datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M:%S")
+    out = []
+    for session in session_folders(folder)[:-1]:
+        if max((_mtime(p) for p in log_files(session)), default=0) >= since:
+            out += [ev for ev in session_quests(session) or [] if ev.time > after]
+    return sorted(out, key=lambda e: e.time)
+
+
 def scan_history(folder: Path) -> dict:
     """Quests finished in every session still on disk, per game mode."""
     result = {"sessions": 0, "first": None, "last": None, "modes": {}}
     for session in session_folders(folder):
-        files = log_files(session)
-        modes = []  # (time, mode) in the order they were chosen
-        for path in (p for p in files if "application" in p.name.lower()):
-            modes += [(ev.time, ev.mode) for ev in parse_text(_read_head(path, APP_LOG_SCAN_BYTES)) if ev.kind == "mode"]
-        modes.sort()
-        quests = []
-        for path in (p for p in files if "notifications" in p.name.lower()):
-            quests += [ev for ev in parse_text(_read_head(path, NOTIFICATION_SCAN_BYTES)) if ev.kind == "quest"]
-        if not quests and not modes:
+        quests = session_quests(session)
+        if quests is None:
             continue
         result["sessions"] += 1
         result["first"] = result["first"] or session.name
         result["last"] = session.name
-        quests.sort(key=lambda e: e.time)
         for ev in quests:
-            earlier = [m for t, m in modes if t <= ev.time]
-            mode = earlier[-1] if earlier else (modes[0][1] if modes else "regular")
-            bucket = result["modes"].setdefault(mode, {"finished": [], "failed": [], "started": [], "latest": {}})
+            bucket = result["modes"].setdefault(ev.mode, {"finished": [], "failed": [], "started": [], "latest": {}})
             if ev.data["questId"] not in bucket[ev.data["status"]]:
                 bucket[ev.data["status"]].append(ev.data["questId"])
             # Sessions are read oldest first: the last word on each quest wins.

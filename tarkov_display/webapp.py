@@ -1432,6 +1432,7 @@ class WebApp:
                 last_state = state
             self._watch_after_update()
             self.link.check_scav()
+            self.link.note_read()
             now = time.time()
             with self._lock:
                 clients, ever, left = self._clients, self._ever_connected, self._last_left

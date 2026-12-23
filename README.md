@@ -221,6 +221,7 @@ Tarkov writes plain-text log files to the `Logs` folder in its install folder. W
 **Read Tarkov's log files** on, the app follows the current session's logs and:
 
 - marks a quest done the moment you finish it (and every quest before it),
+- catches up on quests you took, failed or finished while RaidReady was closed,
 - shows a **pack check** as soon as you press Ready: what your pinned quests on that map
   need you to bring (keys, markers, items to place), while you can still back out,
 - tells PMC and Scav raids apart and, with your Scav cooldown set, counts it down in the top bar,
