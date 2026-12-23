@@ -197,7 +197,8 @@ def _prepare_items(data: dict) -> dict:
     for cid, cat in (cats.items() if isinstance(cats, dict) else ((c.get("id"), c) for c in cats if isinstance(c, dict))):
         if isinstance(cat, dict):
             categories[cid] = cat.get("name")
-    return {"items": items, "categories": categories, "fleaMarket": data.get("fleaMarket") or {}}
+    return {"items": items, "categories": categories, "fleaMarket": data.get("fleaMarket") or {},
+            "playerLevels": [r for r in data.get("playerLevels") or [] if isinstance(r, dict)]}
 
 
 class Source:
@@ -679,6 +680,19 @@ def price_list(client: TarkovClient, max_age: float = 300) -> List[dict]:
         })
     if not out:
         raise ApiError("tarkov.dev's item file has no items")
+    return out
+
+
+def player_levels(client: TarkovClient, max_age: float = 24 * 3600) -> List[dict]:
+    """[{level, exp}], lowest first: the experience you have in all when you
+    reach each level. The file has what each level adds to the one before."""
+    out, total = [], 0
+    rows = [r for r in Source(client).item_file(max_age=max_age).get("playerLevels") or [] if _number(r.get("level"))]
+    for row in sorted(rows, key=lambda r: _number(r["level"])):
+        total += int(_number(row.get("exp")))
+        out.append({"level": int(row["level"]), "exp": total})
+    if not out:
+        raise ApiError("tarkov.dev's item file has no player levels")
     return out
 
 
