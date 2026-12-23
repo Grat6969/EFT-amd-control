@@ -298,12 +298,23 @@ export function forFaction(task, faction) {
   return !task.factionName || task.factionName === "Any" || task.factionName === faction;
 }
 
+// Your raid plan: the quests you've pinned or, with nothing pinned, the ones
+// you've taken in game. (The pack check does the same: advisor.raid_kit.)
+export function raidPlan() {
+  const p = store.progress || {};
+  const done = new Set([...(p.tasks || []), ...(p.failed || [])]);
+  const left = (ids) => (ids || []).filter((id) => !done.has(id));
+  const pinned = left(p.pinned);
+  return { ids: new Set(pinned.length ? pinned : left(p.accepted)), pinned: pinned.length > 0 };
+}
+
 // "done" | "available" | "locked" | "other" (other faction)
 export function questState(task, ctx, depth = 0) {
   if (ctx.memo.has(task.id)) return ctx.memo.get(task.id);
   let state = "available";
   if (ctx.done.has(task.id)) state = "done";
   else if (!forFaction(task, ctx.faction)) state = "other";
+  else if (ctx.accepted.has(task.id)) state = "available";  // you've taken it in game, whatever it's said to need
   else if ((task.minPlayerLevel || 0) > ctx.level || questBlocks(task, ctx).length) state = "locked";
   else {
     for (const r of task.taskRequirements || []) {

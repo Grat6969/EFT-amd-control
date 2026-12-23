@@ -1,7 +1,7 @@
 // Game log reader and TarkovTracker: settings cards, event list, notifications.
 
 import { api, badge, button, ext, fmt, h, icon, mount, segmented, toast, toggle, TOKEN } from "./lib.js";
-import { emit, on, store } from "./store.js";
+import { emit, on, setProgress, store } from "./store.js";
 
 const MODE = { regular: "PvP", pve: "PvE", seasonal: "Seasonal" };
 
@@ -20,6 +20,23 @@ export function describeEvent(e) {
       return { icon: "maps", text: `Loading into ${e.name || e.map || "a raid"}`, sub: e.online === false ? "offline raid" : "" };
     case "raid_end":
       return { icon: "exit", text: `Left the raid${e.name ? ` on ${e.name}` : ""}`, sub: e.refreshed ? "refreshing prices" : "" };
+    case "spot": {
+      const hits = e.done?.length ? e.done : e.unsure || [];
+      return { icon: e.done?.length ? "check" : "info", kind: e.done?.length ? "good" : "",
+        text: e.done?.length ? `Ticked ${hits.map((x) => x.text).join("; ")}` : `Your screenshot was at ${hits.map((x) => x.text).join(" and ")}`,
+        sub: [...new Set(hits.map((x) => x.name))].join(" · ") };
+    }
+    case "one_raid":
+      return { icon: "refresh", text: `Started over: ${(e.quests || []).join(", ")}`, sub: "has to be done in one raid, and wasn't" };
+    case "raid_starting": case "raid_started":
+      return { icon: "raid", text: `Your raid${e.name ? ` on ${e.name}` : ""} is starting`, sub: "" };
+    case "scav_ready":
+      return { icon: "skull", kind: "good", text: "Your Scav is ready", sub: "" };
+    case "insurance":
+      return { icon: "check", kind: "good", text: `Insurance is back${e.name ? ` from ${e.name}` : ""}`,
+        sub: [e.count ? `${e.count} item${e.count === 1 ? "" : "s"}` : null, e.hours ? `collect it within ${e.hours} hours` : null].filter(Boolean).join(" · ") };
+    case "level_fixed":
+      return { icon: "info", text: `Your level is ${e.level}, not ${e.was}`, sub: "older versions misread it from your tarkov.dev profile" };
     case "flea":
       return {
         icon: "items", kind: "good",
@@ -64,6 +81,9 @@ export function onGameEvent(e) {
   emit("gamelog", e);
   const d = describeEvent(e);
   if (e.kind === "quest" && e.status === "started") return;  // too chatty
+  if (e.kind === "one_raid") return;  // you're loading in: it's in the list on the Home page
+  if (e.kind === "spot") { spotToasts(e); return; }
+  if (e.kind === "level_fixed") { toast(`${d.text} (${d.sub}). Quests above it are locked again.`, { timeout: 30000 }); return; }
   if (e.kind === "matching") {
     if (e.kit) {
       const lines = e.kit.lines?.length ? e.kit.lines.join(" · ") : "nothing special to bring";
@@ -103,7 +123,7 @@ export function onGameEvent(e) {
   if (e.kind === "raid") {
     // The map, with markers for the quests in your raid plan (maps.js).
     if (e.normalizedName) {
-      store.state = { ...(store.state || {}), raid: Object.fromEntries(["map", "name", "normalizedName", "mapId", "raidId", "time"].map((k) => [k, e[k] ?? null])) };
+      store.state = { ...(store.state || {}), raid: Object.fromEntries(["map", "name", "normalizedName", "mapId", "raidId", "time", "scav", "minutes", "started"].map((k) => [k, e[k] ?? null])) };
       emit("state");
     }
     const target = e.normalizedName ? `#/maps/${e.normalizedName}` : null;
@@ -112,6 +132,22 @@ export function onGameEvent(e) {
     return;
   }
   toast(d.sub ? `${d.text} (${d.sub})` : d.text, { kind: d.kind || "" });
+}
+
+// A screenshot on a quest part's spot: what it ticked (with a way back), or
+// a button for each when it can't tell which one you did.
+function spotToasts(e) {
+  const set = (hits, count) => hits.reduce((p, x) => p.then(() => setProgress({ op: "objective", id: x.part, count: x[count] })), Promise.resolve())
+    .catch((err) => toast(err.message, { kind: "bad" }));
+  const amount = (x) => (x.target > 1 ? ` (${x.after}/${x.target})` : "");
+  if (e.done?.length) {
+    toast(`Ticked ${e.done.map((x) => x.text + amount(x)).join("; ")}`, { kind: "good", timeout: 15000, actionLabel: "Undo", action: () => set(e.done, "have") });
+  }
+  if (e.unsure?.length) {
+    const same = new Set(e.unsure.map((x) => x.name)).size < e.unsure.length;
+    toast(`Your screenshot is at ${e.unsure.length} quests' spots. Which did you do?`, { kind: "warn", timeout: 60000,
+      actions: e.unsure.slice(0, 4).map((x) => [same ? x.text : x.name, () => set([x], "after")]) });
+  }
 }
 
 export function eventList(events, { limit = 8 } = {}) {
@@ -128,6 +164,13 @@ export function eventList(events, { limit = 8 } = {}) {
 
 function row(title, desc, control) {
   return h("div.setting", h("div.setting-text", h("div.setting-title", title), desc ? h("div.setting-desc", desc) : null), control);
+}
+
+function soundRow(title, desc, name, field, st) {
+  return row(title, desc, h("div.toolbar",
+    button("Play", () => api("sound", { method: "POST", body: { name } })
+      .then((r) => { if (!r.played) toast("Sounds only play on Windows.", { kind: "warn" }); }).catch((e) => toast(e.message, { kind: "bad" })), { kind: "ghost small" }),
+    toggle("", st[field] !== false, (v) => api("gamelog", { method: "POST", body: { [field]: v } }))));
 }
 
 export function logsCard() {
@@ -162,7 +205,13 @@ export function logsCard() {
         h("input.num-input.small", { type: "number", min: 0, max: 120, value: st.scavMinutes || 0,
           onchange: (e) => api("gamelog", { method: "POST", body: { scavMinutes: Number(e.target.value) || 0 } }).then(() => toast("Scav cooldown saved.", { kind: "good" })).catch((err) => toast(err.message, { kind: "bad" })) })),
       row("Show where you are from your screenshots", "When you press Tarkov's screenshot key in a raid, the file's name holds your position. RaidReady reads only the name of the newest one and puts a dot on the map. It never presses the key for you. Low-risk gray area: TarkovMonitor and Tarkov Market do the same.",
-        toggle("", st.screenshots, (v) => api("gamelog", { method: "POST", body: { screenshots: v } }).then(() => toast(v ? "Watching " + st.screenshotFolder : "Stopped.", { kind: "good" })))),
+        toggle("", st.screenshots, (v) => api("gamelog", { method: "POST", body: { screenshots: v } }).then(() => { toast(v ? "Watching " + st.screenshotFolder : "Stopped.", { kind: "good" }); draw(); }))),
+      st.screenshots ? row("Tick quest parts from your screenshots", "Tarkov's logs don't say when one part of a quest is done. Press Tarkov's screenshot key where you've just done it (go there, mark, place, pick up) and RaidReady ticks it, with a way to undo. For quests you've taken in game or pinned.",
+        toggle("", st.spotTicks !== false, (v) => api("gamelog", { method: "POST", body: { spotTicks: v } }))) : null,
+      row("After a raid, ask what you finished", "When a PMC raid ends, lists the open quest parts of that map so you can tick them in one go. Nothing is ticked unless you do.",
+        toggle("", st.recap !== false, (v) => api("gamelog", { method: "POST", body: { recap: v } }))),
+      soundRow("Sound when your raid is about to start", "Only while another window is in front of Tarkov.", "raid", "soundRaid", st),
+      soundRow("Sound when your Scav is ready", "Needs the Scav cooldown above. Waits until you're out of a raid.", "scav", "soundScav", st),
       row("Remind me to log the kit I'm bringing", "Your usual kit is what you bring into PMC raids, read from a copy of your profile that tarkov.dev takes while you're queued or in the raid (so deaths count, and loot doesn't). tarkov.dev only takes a copy when your page is opened, so when you queue RaidReady reminds you to open it before the raid ends. Your phone works best; Ctrl+Alt+K opens it on the PC. Needs your tarkov.dev profile turned on.",
         toggle("", st.kitReminder !== false, (v) => api("gamelog", { method: "POST", body: { kitReminder: v } }))),
       row("Pack check when you queue", "As soon as you press Ready, shows what your pinned quests on that map need you to bring (keys, markers, items to place), while you can still back out.",

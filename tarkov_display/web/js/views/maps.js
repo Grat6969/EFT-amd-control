@@ -2,7 +2,8 @@ import { itemChip } from "../components.js";
 import { api, badge, button, card, empty, errorBox, ext, fmt, h, icon, img, loading, local, mount, segmented, select, stat, table, toast, TOKEN } from "../lib.js";
 import { compactMaps, listedMaps, setCompactMaps } from "../layout.js";
 import { objectiveDone } from "../questinfo.js";
-import { buyPrice, dataset, on, peek, questContext, questState, setMarkers, setProgress, store } from "../store.js";
+import { buyPrice, dataset, on, peek, questContext, questState, raidPlan, setMarkers, setProgress, store } from "../store.js";
+import { drawRaidClock } from "../raidclock.js";
 
 // Markers you add are drawn by every map viewer on screen, and redrawn when
 // they change here or in another window (a popped-out map). Quest markers are
@@ -114,12 +115,12 @@ function visibleQuests(data, filter) {
   const ctx = questContext(tasks);
   const objectives = new Map();
   for (const t of tasks) for (const o of t.objectives || []) if (o?.id) objectives.set(o.id, o);
-  const pinned = new Set(store.progress?.pinned || []);
+  const pinned = new Set(store.progress?.pinned || []), plan = raidPlan().ids;
   const out = [];
   for (const q of data.quests) {
     const task = ctx.byId.get(q.id);
     const state = task ? questState(task, ctx) : "available";
-    if (filter === "raid" && (!pinned.has(q.id) || state === "done")) continue;
+    if (filter === "raid" && (!plan.has(q.id) || state === "done")) continue;
     if (filter === "available" && state !== "available") continue;
     if (filter === "open" && (state === "done" || state === "other")) continue;
     const markers = state === "done" ? q.markers
@@ -138,12 +139,12 @@ function visibleUnplaced(data, filter) {
   const ctx = questContext(tasks);
   const objectives = new Map();
   for (const t of tasks) for (const o of t.objectives || []) if (o?.id) objectives.set(o.id, o);
-  const pinned = new Set(store.progress?.pinned || []);
+  const plan = raidPlan().ids;
   const out = [];
   for (const q of data.unplaced) {
     const task = ctx.byId.get(q.id);
     const state = task ? questState(task, ctx) : "available";
-    if (filter === "raid" && (!pinned.has(q.id) || state === "done")) continue;
+    if (filter === "raid" && (!plan.has(q.id) || state === "done")) continue;
     if (filter === "available" && state !== "available") continue;
     if ((filter === "open" || filter === "raid") && (state === "done" || state === "other")) continue;
     const left = state === "done" ? q.objectives
@@ -211,6 +212,19 @@ export default {
     return cleanup;
   },
 };
+
+// The popped-out window has no top bar: the time left in the raid goes with the map's buttons.
+function popoutClock() {
+  const el = h("span");
+  const tick = () => {
+    if (el.dataset.shown && !el.isConnected) { clearInterval(timer); return; }
+    if (el.isConnected) el.dataset.shown = "1";
+    drawRaidClock(el);
+  };
+  const timer = setInterval(tick, 1000);
+  drawRaidClock(el);
+  return el;
+}
 
 // The popped-out window: a map picker and the map, filling the window.
 async function drawPopout(root, maps, m, query) {
@@ -381,6 +395,7 @@ function mapImage(m, all, { popout = false, picker = null, imageKey, quest: ques
           choose,
           filterBox,
           h("span.grow"),
+          popout ? popoutClock() : null,
           view.controls,
           popout ? null : button("Pop out", popOut, { iconName: "external", title: "Open this map in its own window" })),
         data ? h("div.map-options", view.layerBar, view.namesBar) : null,
@@ -420,7 +435,8 @@ function drawQuestPanel(panel, m, data, list, filter, view, choose) {
   const raid = raidOn(m);
   const spots = list.reduce((n, q) => n + q.markers.length, 0);
   const emptyText = {
-    raid: `None of your raid plan's quests have marked spots on ${m.name}. Pin quests on the Raid plan or Quests page, or pick "Not done" and pin them here.`,
+    raid: raidPlan().pinned ? `None of your raid plan's quests have marked spots on ${m.name}. Pin quests on the Raid plan or Quests page, or pick "Not done" and pin them here.`
+      : `None of the quests you've taken in game have marked spots on ${m.name}. Pin quests on the Raid plan or Quests page to show those instead.`,
     available: `No quests you can do now have marked spots on ${m.name}.`,
     open: `Every quest with marked spots on ${m.name} is done.`,
     all: `tarkov.dev has no quest spots on ${m.name}.`,
@@ -432,7 +448,7 @@ function drawQuestPanel(panel, m, data, list, filter, view, choose) {
       h("span", "Quest markers", badge(String(list.length), "accent")),
       list.length ? h("span.muted.small", plural(spots, "spot")) : null),
     raid && filter === "raid" ? h("div.note.raid-note", icon("raid", 16), h("div",
-      h("strong", `In raid on ${raid.name || m.name}.`), " Showing your raid plan's quests only. ",
+      h("strong", `In raid on ${raid.name || m.name}.`), raidPlan().pinned ? " Showing your raid plan's quests only. " : " Nothing's pinned, so these are the quests you've taken in game. ",
       button("Show all quests", () => choose("open"), { kind: "small" }))) : null,
     list.length ? h("div.list.quest-rows", list.map((q) => h("div.list-row.quest-row" + (view.selected === q.id ? ".sel" : ""),
       h("span.marker-dot", { style: `--pin: ${q.color}` }),

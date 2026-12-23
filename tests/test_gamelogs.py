@@ -55,6 +55,21 @@ def test_parse_events():
     assert events[6].data["map"] == "bigmap"
 
 
+def test_raid_start_and_insurance_lines():
+    back = {"_id": "m3", "type": 8, "templateId": "5 0", "hasRewards": True, "maxStorageTime": 259200,
+            "systemData": {"date": "23.12.2026", "time": "08:00", "location": "bigmap"},
+            "items": {"stash": "s", "data": [{"_id": "rig", "parentId": "s"}, {"_id": "mag", "parentId": "rig"}, {"_id": "gun", "parentId": "s"}]}}
+    text = (RAID + line("20:10:50", "application", "GameStarting:60.1(9.9) real:70.1(10.1) diff:9.9")
+            + line("20:11:05", "application", "GameStarted:65.26(10.62) real:80.39(12.05) diff:15.12")
+            + line("20:11:06", "application", "Something else about GameStarted:1")
+            + notification("20:50:00", back) + notification("20:51:00", {"type": 8, "items": "gone", "systemData": None}))
+    events = parse_text(text)
+    assert [(e.kind, e.time[11:]) for e in events] == [
+        ("raid", "20:10:00"), ("raid_starting", "20:10:50"), ("raid_started", "20:11:05"), ("insurance", "20:50:00"), ("insurance", "20:51:00")]
+    assert events[3].data == {"map": "bigmap", "count": 2, "hours": 72}  # the magazine came in the rig
+    assert events[4].data == {"map": None, "count": 0, "hours": None}
+
+
 def test_modes_and_odd_lines():
     text = (line("10:00:00", "application", "Session mode: Pve", tz="")
             + quest("10:05:00", "q1")

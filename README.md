@@ -225,13 +225,41 @@ Tarkov writes plain-text log files to the `Logs` folder in its install folder. W
   need you to bring (keys, markers, items to place), while you can still back out,
 - tells PMC and Scav raids apart and, with your Scav cooldown set, counts it down in the top bar,
 - opens the map when you load into a raid, with markers for your raid plan's quests
-  only (you can turn that off),
+  only, or with nothing pinned the quests you've taken in game (you can turn that off),
+- counts down the time left in the raid in the top bar and on the popped-out map (a Scav
+  joins a raid that's already running, so there it counts up),
+- plays a sound when your raid is about to start while you're in another window, and when
+  your Scav is ready (each has a switch),
+- lists that map's open quest parts when a PMC raid ends, to tick in one go (see below),
 - gets fresh prices from tarkov.dev as soon as a raid ends, so what you brought out shows
   current prices (you can turn that off),
 - notes which quests you've accepted or failed in game (Quests page: **Accepted** filter),
 - shows flea market sales, and warns you when you've sold something your quests or hideout
   still need,
+- tells you when insurance is back, from which map, and how long you have to collect it,
 - warns you if Tarkov is in PvE but the app is showing PvP (or the other way round).
+
+### One part of a quest
+
+Tarkov writes to its logs when you start, fail or finish a **whole** quest. It writes
+nothing when you finish one part of it (or build in the hideout, or survive a raid), so no
+app can read that from them. RaidReady gets at it two other ways:
+
+- **A screenshot on the spot.** Turn on **Settings → Show where you are from your
+  screenshots**, then press Tarkov's screenshot key where you've just done something: gone
+  to the place, marked it, left an item, picked one up. Your position is in the file's
+  name and tarkov.dev knows where each part is done, so RaidReady ticks that part, says so
+  in the corner of the screen, and takes its marker off the map. Undo is one click. Only
+  quests you've taken in game or pinned count, and it doesn't guess: with two quests' spots
+  in the same place it asks which one you did.
+- **The list after a raid.** When a PMC raid ends, the window shows the parts you had open
+  on that map: kills, finds, extracts and the rest. Tick what you did and press **Done**.
+  Close it and the button in the top bar brings it back.
+
+Parts that say "(In one raid)" start over in game if you don't do them all in one raid, so
+RaidReady clears those ticks when your next PMC raid starts and some are still missing.
+
+### Finding the logs
 
 The logs folder is found automatically for launcher and Steam installs; if it isn't, paste
 the path (for example `C:\Battlestate Games\Escape from Tarkov\Logs`).
@@ -306,7 +334,8 @@ be in Borderless mode; exclusive fullscreen captures as black.
 
 Off by default. When it's on and you press Tarkov's screenshot key in a raid, RaidReady
 reads the new file's *name* (the game writes your position into it) and shows a red dot on
-the Maps page. It never presses the key for you and never opens the image.
+the Maps page, and ticks the quest part done there (see [One part of a quest](#one-part-of-a-quest)).
+It never presses the key for you and never opens the image.
 
 ### Your tarkov.dev profile
 
@@ -523,6 +552,9 @@ What RaidReady does, and doesn't do:
 - **Auto-boost** (off by default): looks at 5 small patches of the screen a few times a
   second to tell when the scene is dark.
 - **Game log reader** (off by default): reads the text log files Tarkov writes, read-only.
+- **Where you are, and quest parts from screenshots** (off by default): reads only the
+  *names* of the screenshots you take with Tarkov's own key. When one ticks a quest part, a
+  small note shows in the corner of the screen for a few seconds.
 - **Loadout screenshot**: one picture of the game window, only when you press `Ctrl+Alt+L`.
 - **Keys from a screenshot**: only when you press the button, opens your newest Tarkov
   screenshot (or the picture you give it) and reads the key labels on your PC.

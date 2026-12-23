@@ -242,6 +242,14 @@ class Server:
         def gamelog_apply(req, m, q, body):
             return ctx.link.apply_scan()
 
+        @r("POST", "/api/recap/done")
+        def recap_done(req, m, q, body):
+            return ctx.link.recaps_done()
+
+        @r("POST", "/api/sound")
+        def sound(req, m, q, body):
+            return ctx.sound_test(body)
+
         @r("GET", "/api/tracker")
         def tracker(req, m, q, body):
             return ctx.link.tracker_state()

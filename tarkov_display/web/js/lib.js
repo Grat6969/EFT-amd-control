@@ -286,12 +286,14 @@ export function ext(href, text, cls = "") {
 
 // -- toasts ----------------------------------------------------------------------
 
-export function toast(message, { kind = "", action, actionLabel, timeout = 5000 } = {}) {
+// ``actions``: more than one button, as [label, fn].
+export function toast(message, { kind = "", action, actionLabel, actions, timeout = 5000 } = {}) {
   let box = document.querySelector(".toasts");
   if (!box) box = document.body.appendChild(h("div.toasts"));
   const t = h("div.toast" + (kind ? "." + kind : ""),
     h("div.toast-msg", message),
-    action ? h("button.toast-act", { type: "button", onclick: () => { action(); t.remove(); } }, actionLabel || "Open") : null,
+    (actions || (action ? [[actionLabel || "Open", action]] : []))
+      .map(([label, fn]) => h("button.toast-act", { type: "button", onclick: () => { fn(); t.remove(); } }, label)),
     h("button.toast-x", { type: "button", onclick: () => t.remove(), title: "Dismiss" }, icon("x", 14)));
   box.appendChild(t);
   if (timeout) setTimeout(() => t.classList.add("bye"), timeout);

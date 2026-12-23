@@ -2,7 +2,7 @@ import { traderAvatar } from "../components.js";
 import { listedMaps } from "../layout.js";
 import { badge, button, card, empty, errorBox, h, icon, loading, local, mount, stat, toast } from "../lib.js";
 import { isInRaid, kitList, objectiveDone, objectiveView, objs, onMap, raidKit, taskMapIds, taskMaps, taskMapText } from "../questinfo.js";
-import { dataset, on, prerequisites, questContext, questState, setProgress, store } from "../store.js";
+import { dataset, on, prerequisites, questContext, questState, raidPlan, setProgress, store } from "../store.js";
 
 const ALL = "all";
 
@@ -36,6 +36,7 @@ export default {
       // On a map: quests with an objective there (or on any map), and quests with nothing to do in raid.
       const relevant = (t, id) => !id || objs(t.objectives).some((o) => isInRaid(o) && onMap(o, id)) || !objs(t.objectives).some(isInRaid);
       const here = pinned.filter((t) => relevant(t, mapId));
+      const taken = [...raidPlan().ids];
       const counts = new Map(maps.map((m) => [m.id, pinned.filter((t) => relevant(t, m.id)).length]));
 
       mount(head,
@@ -63,7 +64,9 @@ export default {
           stat("More quests here", String(others.length), { sub: map ? `available on ${map.name}` : "pick a map" })),
         pinned.length ? null : h("div.note", icon("info", 16),
           h("div", "Nothing pinned yet. Pin quests with ", icon("pin", 13), " on the ", h("a", { href: "#/quests" }, "Quests"),
-            " page, or below once you pick a map. Finished quests drop off on their own.")),
+            " page, or below once you pick a map. Finished quests drop off on their own.",
+            taken.length ? h("div", { style: { marginTop: "8px" } }, `Until then, the map and the pack check use the ${taken.length === 1 ? "quest" : `${taken.length} quests`} you've taken in game. `,
+              button(taken.length === 1 ? "Pin it" : "Pin them all", () => setProgress({ op: "pin", ids: taken, pinned: true }).catch((e) => toast(e.message, { kind: "bad" })), { kind: "small", iconName: "pin" })) : null)),
         here.length ? h("div.grid.cols-2",
           card("Take with you", kitList(kit.bring, "Nothing special: no keys, markers or items to place."), { sub: "keys, markers, items to place or use" }),
           card("Look for in raid", kitList(kit.find, "Nothing to find for these quests."), { sub: "quest items and found-in-raid items" })) : null,

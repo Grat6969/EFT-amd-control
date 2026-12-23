@@ -13,9 +13,10 @@ from dataclasses import asdict
 from typing import List, Optional
 
 from . import (APP_NAME, __version__, advisor, cloudsync, gamelogs, keyrooms, kits, loadoutshot, playerprofile, questmap,
-               screenshots, secretstore, staticapi, story)
+               screenshots, secretstore, sounds, staticapi, story)
 from .app import App
 from .datasets import DATASETS, DataStore
+from .hover import GameFocus
 from .linking import GameLink
 from .markers import Markers
 from .ocr import available_engine
@@ -53,6 +54,7 @@ KIT_NOTE = "Log your kit: open tarkov.dev (phone, or Ctrl+Alt+K) before the raid
 WEAPON_KINDS_RETRY = 600
 SYNC_KIT_SAMPLES = 300     # kit snapshots sent to GitHub per game mode (the average uses all of them)
 WATCH_FRESH = 30 * 60      # the price watch announces deals only from a price list this new
+LEVEL_GAP = 5              # a saved level at least this far above your profile's was misread, not typed in
 
 
 def _clamp(value, lo, hi, kind=float):
@@ -112,6 +114,7 @@ class WebApp:
         self.syncer = cloudsync.Syncer(self._sync_ready, self._sync_run, self._sync_status)
         self.app.on_loadout = self.loadout_shot
         self.app.on_profile_page = self.profile_page_hotkey
+        self._game_focus = GameFocus(lambda: self.app.config.process_names)
         self.server = self._bind(port or cfg.port, restarted)
 
     # -- setup ----------------------------------------------------------
@@ -186,6 +189,7 @@ class WebApp:
             "gameMode": cfg.game_mode,
             "raid": self.link.raid_state() if hasattr(self, "link") else None,
             "scav": self.link.scav_state() if hasattr(self, "link") else None,
+            "recaps": list(self.link.recaps) if hasattr(self, "link") else [],
             "update": {"available": bool(last.get("available")), "latest": last.get("latest")},
             "updating": dict(self.update_status),
         }
@@ -350,6 +354,42 @@ class WebApp:
                 self.profile_refresh(force=True, quiet=True)
 
         threading.Thread(target=run, name="KitRecheck", daemon=True).start()
+
+    def game_focused(self) -> bool:
+        """Is Tarkov the window in front? (Yes where there's no telling.)"""
+        try:
+            return self._game_focus()
+        except Exception:
+            return True
+
+    def sound_test(self, body) -> dict:
+        name = body.get("name") if isinstance(body, dict) else None
+        if name not in sounds.SOUNDS:
+            raise ValueError("unknown sound")
+        return {"played": sounds.play(name)}
+
+    def spot_note(self, done, unsure) -> None:
+        """A screenshot ticked quest parts: say so in the corner of the screen."""
+        if not self.popup:
+            return
+        from .popup import ACCENT, MUTED
+
+        lines = [(f"{h.after}/{h.target}" if h.target > 1 else "✓", h.text, ACCENT) for h in done]
+        if unsure:
+            lines += [("?", h.text, MUTED) for h in unsure]
+        title = "Quest part done" if done else "Which one did you do?"
+        names = list(dict.fromkeys(h.name for h in (done or unsure)))
+        self.popup.show(title, " · ".join(names[:3]), [], lines[:4],
+                        "Pick it in RaidReady" if unsure else "", self._cursor(), 5, corner=True)
+
+    @staticmethod
+    def _cursor():
+        try:
+            from .screen import ScreenSampler
+
+            return ScreenSampler().cursor_pos()
+        except Exception:
+            return 0, 0
 
     def kit_reminder(self) -> None:
         """Ask you (in game and in the window) to open your tarkov.dev page during this raid."""
@@ -521,6 +561,7 @@ class WebApp:
             if not aid:
                 raise ValueError("Couldn't find your account id in Tarkov's logs. Turn on the game log reader and start the game once.")
             result = self.profiles.fetch(aid, mode, self._item_names(), force=force)
+            self._put_level_right_quietly()  # before the new one is applied, which only ever raises it
             self._apply_profile(mode, result.get("profile") or {})
             try:
                 if self.kits_for(mode).record(result, self._flea_prices(), self.weapon_kinds(mode)):
@@ -540,6 +581,40 @@ class WebApp:
             if quiet:
                 return self.profile_state()
             raise ValueError(str(exc)) from None
+
+    def put_level_right(self) -> None:
+        """Versions before 1.20 misread the level in your profile, far too high.
+        If that's the level RaidReady has, set the right one. Looked at once:
+        after that, a level above your profile's (which can be days old) is one
+        you set yourself."""
+        mode, logs = self.app.config.game_mode, self.app.config.logs
+        experience = ((self.profiles.cached(mode) or {}).get("profile") or {}).get("experience")
+        if mode in logs.levels_checked or not experience:
+            return
+        levels = self.profiles.levels(self.profiles.client_for(mode))
+        if not levels:
+            return  # not downloaded: next time
+        level, misread = playerprofile.level_for(experience, levels), playerprofile.misread_level(experience, levels)
+        with self.link.lock:
+            if mode != self.app.config.game_mode or mode in logs.levels_checked:
+                return
+            have = self.progress.snapshot()["player_level"]
+            wrong = level + LEVEL_GAP <= have <= misread
+            if wrong:
+                self.publish("progress", self.progress.apply({"op": "profile", "player_level": level}))
+            logs.levels_checked.append(mode)
+        self.app.save()
+        if wrong:
+            log.info("Level put right: %d, not %d", level, have)
+            payload = {"kind": "level_fixed", "time": time.strftime("%Y-%m-%d %H:%M:%S"), "level": level, "was": have}
+            self.link.events.appendleft(payload)
+            self.publish("gamelog", payload)
+
+    def _put_level_right_quietly(self) -> None:
+        try:
+            self.put_level_right()
+        except Exception:
+            log.info("Couldn't check the level read by older versions", exc_info=True)
 
     def _apply_profile(self, mode: str, p: dict) -> None:
         with self.link.lock:
@@ -1356,6 +1431,7 @@ class WebApp:
                 self.publish("state", state)
                 last_state = state
             self._watch_after_update()
+            self.link.check_scav()
             now = time.time()
             with self._lock:
                 clients, ever, left = self._clients, self._ever_connected, self._last_left
@@ -1381,6 +1457,7 @@ class WebApp:
         self.syncer.request("app started", 90)
         if self.app.config.logs.profile:
             threading.Thread(target=lambda: self.profile_refresh(quiet=True), name="Profile", daemon=True).start()
+        threading.Thread(target=self._put_level_right_quietly, name="Level", daemon=True).start()
         if self.open_on_start:
             log.info("Opened %s", open_window(self.server.url))
         from .popup import create_host

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import math
 import random
 import sys
 import time
@@ -23,7 +24,7 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-from tarkov_display import datasets, pricewatch, questmap, staticapi
+from tarkov_display import datasets, pricewatch, questmap, spots, staticapi
 from tarkov_display.client import TarkovClient
 from tarkov_display.prices import PriceDB
 
@@ -202,6 +203,8 @@ def check_mode(rep: Report, mode: str, args) -> None:
     print("  objective types:", dict(types.most_common()))
     check_quest_maps(rep, mode, out, args.map_images, dump=args.dump_quest_maps and mode == "regular")
     check_key_loot(rep, mode, maps, args.dump_keys if mode == "regular" else "")
+    check_spots(rep, mode, out.get("tasks") or [], maps)
+    check_levels(rep, mode, client)
 
     for station in out.get("hideout") or []:
         for level in station.get("levels") or []:
@@ -381,6 +384,93 @@ def check_quest_maps(rep: Report, mode: str, out: dict, images: Optional[dict], 
         DUMP.extend("QMDUMP " + blob[i:i + 4000] for i in range(0, len(blob), 4000))
 
 
+def check_spots(rep: Report, mode: str, tasks: list, maps: list, dump: bool = False) -> None:
+    """A screenshot taken standing on a quest part's spot ticks that part
+    (spots.py), on every map: with only that quest taken, and with every quest
+    of the map taken at once, when it may have to ask which one you did."""
+    norms = {m.get("id"): m.get("normalizedName") for m in maps}
+    kinds, unplaced = collections.Counter(), collections.Counter()
+    alone, crowd, sizes, heights, dumped = collections.Counter(), collections.Counter(), [], [], {}
+    asked: collections.Counter = collections.Counter()
+    on_map: dict = {}
+    for t in tasks:
+        for o in t.get("objectives") or []:
+            if o.get("type") not in spots.AT_A_PLACE:
+                continue
+            kinds[o["type"]] += 1
+            places = spots._spots(o)
+            if not places:
+                unplaced[o["type"]] += 1
+            for spot in places:
+                on_map.setdefault(spots._map(spot), []).append((t, o, spot))
+                outline = spot.get("outline") or []
+                if outline:
+                    sizes.append((max(math.dist((a["x"], a["z"]), (b["x"], b["z"])) for a in outline for b in outline), o["type"]))
+                if spot.get("top") is not None and spot.get("bottom") is not None:
+                    heights.append(spot["top"] - spot["bottom"])
+    for map_id, entries in sorted(on_map.items(), key=lambda kv: norms.get(kv[0]) or ""):
+        everyone = {"accepted": sorted({t["id"] for t, _, _ in entries})}
+        ground = spots.same_ground(maps, map_id)
+        for t, o, spot in entries:
+            at = spot["position"]
+            for name, up in (("feet", 0.0), ("eyes", 1.65)):  # which one a screenshot's name has isn't documented
+                floor = spot["bottom"] if spot.get("top") is not None and spot.get("bottom") is not None else at.get("y", 0)
+                pos = {"x": at["x"], "y": max(floor, at.get("y", 0) - 1.2) + up, "z": at["z"]}
+                done, unsure = spots.check(tasks, {"accepted": [t["id"]]}, ground, pos)
+                found = any(h.part == o["id"] for h in done)
+                alone[f"{name}: ticked" if found else f"{name}: NOT ticked"] += 1
+                if not found:
+                    rep.warn("standing on a quest part's spot doesn't tick it", f"{norms.get(map_id)}: {t.get('name')}: {o.get('description')} ({name})")
+                done, unsure = spots.check(tasks, everyone, ground, pos)
+                if any(h.part == o["id"] for h in done):
+                    crowd[f"{name}: ticked"] += 1
+                elif any(h.part == o["id"] for h in unsure):
+                    crowd[f"{name}: asks"] += 1
+                    asked[norms.get(map_id)] += 1
+                else:
+                    crowd[f"{name}: another part"] += 1
+        if dump:
+            dumped[norms.get(map_id)] = [[t.get("name"), t["id"], o["id"], o["type"], o.get("count"), o.get("description"), spot]
+                                         for t, o, spot in entries]
+    placed = sum(kinds.values()) - sum(unplaced.values())
+    print(f"  quest parts at a place   ok  {sum(kinds.values())}: {dict(kinds.most_common())}; without a spot: {dict(unplaced.most_common())}")
+    if sizes:
+        for kind in sorted({k for _, k in sizes}):
+            of = sorted(s for s, k in sizes if k == kind)
+            print(f"    {kind:16} areas across (m): " + ", ".join(f"{int(q * 100)}% {of[min(len(of) - 1, int(q * len(of)))]:.1f}" for q in (0.1, 0.5, 0.9, 0.99)))
+    if heights:
+        heights.sort()
+        print(f"    heights (m): 10% {heights[len(heights) // 10]:.1f}, half {heights[len(heights) // 2]:.1f}, 90% {heights[len(heights) * 9 // 10]:.1f}; "
+              f"{len(heights)} of {sum(len(v) for v in on_map.values())} spots have a top and bottom")
+    print(f"    only that quest taken: {dict(alone)}")
+    print(f"    every quest taken:     {dict(crowd)}, asking on {dict(asked.most_common())}")
+    if kinds and placed < 100:
+        rep.error(f"[{mode}] only {placed} of {sum(kinds.values())} quest parts have a spot: their positions have moved in the data")
+    missed = sum(n for k, n in alone.items() if "NOT" in k)
+    if missed > sum(alone.values()) / 20:
+        rep.error(f"[{mode}] a screenshot on the spot misses {missed} of {sum(alone.values())} quest parts")
+    if dump:
+        import base64
+        import gzip
+        blob = base64.b64encode(gzip.compress(json.dumps(dumped, separators=(",", ":")).encode(), 9)).decode()
+        DUMP.extend("SPOTDUMP " + blob[i:i + 4000] for i in range(0, len(blob), 4000))
+
+
+def check_levels(rep: Report, mode: str, client: TarkovClient) -> None:
+    """The experience table your level is worked out from (your public profile only has experience)."""
+    try:
+        levels = staticapi.player_levels(client)
+    except Exception:
+        rep.error(f"[{mode}] player levels crashed:\n{traceback.format_exc()}")
+        return
+    print(f"  player levels            ok  {len(levels)}: " + ", ".join(f"{r['level']}={r['exp']:,}" for r in levels[:4] + levels[14:15] + levels[-1:]))
+    rising = all(a["exp"] < b["exp"] for a, b in zip(levels, levels[1:]))
+    # Level 15 (the flea market) takes a few hundred thousand experience in
+    # all; what level 15 adds to level 14 is far less.
+    if len(levels) < 60 or not rising or not 150_000 < levels[14]["exp"] < 1_000_000:
+        rep.error(f"[{mode}] the experience table doesn't look like totals: {levels[:3]} ... {levels[14:15]}")
+
+
 def check_price_watch(rep: Report, mode: str, client: TarkovClient, items) -> None:
     """Price histories (the item chart and the price watch) and one price
     watch check, as the app does it after a price update. With --save, the
@@ -507,6 +597,7 @@ def main(argv=None) -> int:
     parser.add_argument("--items", type=int, default=40, help="random item panels to build per mode")
     parser.add_argument("--dump-quest-maps", action="store_true", help="print PvP quest markers, compressed, to draw elsewhere")
     parser.add_argument("--only-quest-maps", action="store_true", help="only the quest map check, PvP")
+    parser.add_argument("--dump-spots", action="store_true", help="with --only-quest-maps: print where quest parts are done, compressed")
     parser.add_argument("--dump-maps", default="", help="comma-separated maps to dump (default: all)")
     parser.add_argument("--dump-keys", default="", help="comma-separated maps whose key loot to print (PvP)")
     parser.add_argument("--dump-quests", default="", help="comma-separated quest names (or parts) to print, PvP")
@@ -521,6 +612,7 @@ def main(argv=None) -> int:
         client = TarkovClient(game_mode="regular", timeout=120)
         out = {"maps": staticapi.maps(client), "tasks": staticapi.tasks(client)}
         check_quest_maps(rep, "regular", out, args.map_images, dump=args.dump_quest_maps)
+        check_spots(rep, "regular", out["tasks"], out["maps"], dump=args.dump_spots)
         check_key_loot(rep, "regular", out["maps"], args.dump_keys)
         dump_quests(out["tasks"], out["maps"], args.dump_quests, args.map_images, staticapi.Source(client).task_index)
         return finish(rep)

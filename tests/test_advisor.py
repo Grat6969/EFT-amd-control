@@ -363,3 +363,11 @@ def test_trader_loyalty_needs_a_player_level_even_with_nothing_entered():
     assert advisor.quest_states([task], low) == {"ll2": "available"}  # no trader data: can't tell
     assert advisor.quest_states([task], dict(low, player_level=15), traders) == {"ll2": "available"}
     assert advisor.needs_finished({"status": ["complete"]}) and not advisor.needs_finished({"status": ["complete", "failed"]})
+
+
+def test_a_quest_you_have_taken_is_not_locked():
+    tasks = [{"id": "a", "minPlayerLevel": 30, "taskRequirements": [{"task": {"id": "b"}, "status": ["complete"]}]}, {"id": "b"}]
+    progress = {"player_level": 10, "faction": "USEC", "tasks": [], "accepted": [], "failed": []}
+    assert advisor.quest_states(tasks, progress) == {"a": "locked", "b": "available"}
+    assert advisor.quest_states(tasks, dict(progress, accepted=["a"]))["a"] == "available"
+    assert advisor.quest_states(tasks, dict(progress, accepted=["a"], tasks=["a"]))["a"] == "done"

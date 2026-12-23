@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from typing import List, Optional
 
-from . import gamelogs, screenshots, secretstore
+from . import gamelogs, screenshots, secretstore, sounds, spots
 from .datasets import DataStore
 from .progress import Progress
 from .tracker import DOMAINS, TrackerClient, TrackerError, check_token, merge_progress
@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 GAME_MODES = ("regular", "pve")
 MODE_NAMES = {"regular": "PvP", "pve": "PvE", "seasonal": "seasonal"}
 RAID_MAX = 2 * 3600  # seconds after loading in that a raid counts as over even if the logs never said so
+OVERTIME = 10 * 60   # ... or this long after its clock ran out, when it's known when it started
+RECAPS = 3           # raids whose quest parts can wait to be ticked
 END_GAP = 180        # a raid's end shows up twice (connection closed, then UserMatchOver): count it once
 
 
@@ -57,6 +59,13 @@ class GameLink:
         self._stores: dict = {}  # tarkov.dev data for the mode the app isn't showing
         self.raid: Optional[dict] = None  # the raid you're in, from the logs (see raid_state)
         self._last_end: Optional[str] = None  # log time of the last raid end reported
+        self._raid_id: Optional[str] = None  # the last raid loaded into (a crash can bring you back to it)
+        self._starts: dict = {}  # raid id -> when it started, so loading back in keeps its clock
+        self.recaps: List[dict] = []  # raids that ended, newest first, until you've gone through their quest parts
+        self._ticked: List[str] = []  # objectives ticked from screenshots this raid
+        self._unsure: List[str] = []  # ... and those it couldn't tell apart
+        self._used: dict = {}  # objective -> places that counted, for "mark 3 of these"
+        self._scav_due: Optional[float] = None  # when the Scav cooldown being counted down runs out
         self.pmc_id: Optional[str] = None  # your PMC's profile id, from the logs
         self.shots: Optional[screenshots.ScreenshotWatcher] = None
 
@@ -162,6 +171,57 @@ class GameLink:
             return
         self.web.position = dict(pos, map=raid["normalizedName"])
         self.web.publish("position", {"map": raid["normalizedName"], "time": pos.get("time")})
+        if self.cfg.logs.spot_ticks and not raid.get("scav"):  # quests are your PMC's
+            try:
+                self._tick_spot(raid, pos)
+            except Exception:
+                log.exception("couldn't check the screenshot against your quests")
+
+    def _tick_spot(self, raid: dict, pos: dict) -> None:
+        """Tick the part of a quest done where the screenshot was taken."""
+        mode = raid.get("mode") or self.cfg.game_mode
+        tasks, maps = self.data_for(mode, "tasks", fetch=True), self.data_for(mode, "maps", fetch=True)
+        with self.lock:
+            progress = self.progress_for(mode)
+            snap = progress.snapshot()
+            for part, places in self._used.items():  # unticked since: those places count again
+                del places[snap["objectives"].get(part, 0):]
+            done, unsure = spots.check(tasks, snap, spots.same_ground(maps, raid.get("mapId")), pos, self._used)
+            for hit in done:
+                self._used.setdefault(hit.part, []).append(hit.place)
+                snap = progress.apply({"op": "objective", "id": hit.part, "count": hit.after})
+            if done and mode == self.cfg.game_mode:
+                self.web.publish("progress", snap)
+        if not done and not unsure:
+            return
+        self._ticked += [h.part for h in done if h.part not in self._ticked]
+        self._unsure += [h.part for h in unsure if h.part not in self._unsure]
+        payload = {"kind": "spot", "time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, "map": raid.get("name"),
+                   "done": [h.to_dict() for h in done], "unsure": [h.to_dict() for h in unsure]}
+        log.info("Screenshot on the spot: ticked %s%s", [h.text for h in done] or "nothing",
+                 f", not sure about {[h.text for h in unsure]}" if unsure else "")
+        self.events.appendleft(payload)
+        self.web.publish("gamelog", payload)
+        self.web.spot_note(done, unsure)
+
+    def _start_over(self, mode: str) -> None:
+        """A new PMC raid: quest parts that only count when all of them are
+        done in one raid, and weren't, start from nothing again."""
+        tasks = self.data_for(mode, "tasks", fetch=True)
+        with self.lock:
+            progress = self.progress_for(mode)
+            left = spots.unfinished_in_one_raid(tasks, progress.snapshot())
+            snap = None
+            for part in (p for parts in left.values() for p in parts):
+                self._used.pop(part, None)
+                snap = progress.apply({"op": "objective", "id": part, "count": 0})
+            if snap and mode == self.cfg.game_mode:
+                self.web.publish("progress", snap)
+        if left:
+            names = [t.get("name") for t in tasks or [] if t.get("id") in left]
+            payload = {"kind": "one_raid", "time": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, "quests": names}
+            self.events.appendleft(payload)
+            self.web.publish("gamelog", payload)
 
     def logs_state(self) -> dict:
         logs = self.cfg.logs
@@ -170,7 +230,8 @@ class GameLink:
         return {
             "enabled": logs.enabled, "path": logs.path, "autoMap": logs.auto_map,
             "refreshAfterRaid": logs.refresh_after_raid, "packCheck": logs.pack_check,
-            "kitReminder": logs.kit_reminder,
+            "kitReminder": logs.kit_reminder, "spotTicks": logs.spot_ticks, "recap": logs.recap,
+            "soundRaid": logs.sound_raid, "soundScav": logs.sound_scav,
             "scavMinutes": logs.scav_minutes, "scavStarted": logs.scav_started or None,
             "screenshots": logs.screenshots, "screenshotFolder": str(screenshots.default_folder()),
             "folder": str(found) if found else None,
@@ -203,6 +264,16 @@ class GameLink:
             logs.pack_check = bool(body["packCheck"])
         if "kitReminder" in body:
             logs.kit_reminder = bool(body["kitReminder"])
+        if "spotTicks" in body:
+            logs.spot_ticks = bool(body["spotTicks"])
+        if "recap" in body:
+            logs.recap = bool(body["recap"])
+            if not logs.recap:
+                self.recaps = []
+        if "soundRaid" in body:
+            logs.sound_raid = bool(body["soundRaid"])
+        if "soundScav" in body:
+            logs.sound_scav = bool(body["soundScav"])
         if "screenshots" in body:
             logs.screenshots, restart = bool(body["screenshots"]), True
         if "scavMinutes" in body:
@@ -290,8 +361,23 @@ class GameLink:
                     log.debug("raid window failed", exc_info=True)
             self.web.publish("gamelog", payload)
             return  # not worth a line in the event list
+        elif ev.kind in ("raid_starting", "raid_started"):
+            raid = self.raid
+            if not raid:
+                return
+            if ev.kind == "raid_started" and not raid.get("started"):
+                began = gamelogs._when(ev.time)
+                raid["started"] = self._starts.setdefault(raid.get("raidId") or ev.time, began.timestamp() if began else time.time())
+            if history or raid.get("called"):
+                return
+            raid["called"] = True  # one sound per raid; a Scav raid has no countdown, so no "starting" line
+            if self.cfg.logs.sound_raid and not self.web.game_focused():
+                sounds.play("raid")
+            self.web.publish("gamelog", dict(payload, name=raid.get("name")))
+            return  # not worth a line in the event list
         elif ev.kind in ("raid", "raid_end"):
             if history:
+                self._raid_so_far(ev, payload)
                 return
             if ev.kind == "raid_end":
                 gap = gamelogs._seconds(self._last_end, ev.time) if self._last_end else None
@@ -302,16 +388,23 @@ class GameLink:
                 if not ev.data.get("map") and self.raid:  # the connection log doesn't name the map
                     payload["map"] = self.raid.get("map")
                     ev = gamelogs.Event(ev.kind, ev.time, dict(ev.data, map=payload["map"]), ev.mode)
-            for m in (self.data_for(ev.mode or self.cfg.game_mode, "maps", fetch=True) or []) if ev.data.get("map") else []:
-                if (m.get("nameId") or "").lower() == (ev.data.get("map") or "").lower():
-                    payload.update(name=m["name"], normalizedName=m["normalizedName"], mapId=m.get("id"))
-                    break
+            payload.update(self._map_named(ev))
             payload["autoMap"] = self.cfg.logs.auto_map
-            was_scav = bool((self.raid or {}).get("scav"))
-            self.raid = ({k: payload.get(k) for k in ("map", "name", "normalizedName", "mapId", "raidId", "time", "scav")}
-                         if ev.kind == "raid" else None)
+            was = self.raid or {}
+            was_scav = bool(was.get("scav"))
+            self.raid = self._raid_from(ev, payload) if ev.kind == "raid" else None
             if self.raid is not None:
-                self.raid["since"] = time.time()
+                payload["started"] = self.raid.get("started")
+                again = self.raid["raidId"] is not None and self.raid["raidId"] == self._raid_id
+                self._raid_id = self.raid["raidId"]
+                if again:  # back in after a crash: this raid isn't over after all
+                    self.recaps = [r for r in self.recaps if r["raidId"] != self._raid_id]
+                else:
+                    self._ticked, self._unsure = [], []
+                    if not payload.get("scav") and payload["mode"] in GAME_MODES:
+                        self._start_over(payload["mode"])
+            elif was and not was_scav:
+                self._ask_what_was_done(was, ev)
             if ev.kind == "raid_end" and self.cfg.logs.refresh_after_raid:
                 payload["refreshed"] = self.web.refresh_after_raid() or None
             if ev.kind == "raid_end" and not repeat:
@@ -328,6 +421,10 @@ class GameLink:
                 if shots is not None:  # screenshots of your kit just before this raid belong to it
                     shots.attach_raid(payload.get("name") or payload.get("map"), payload.get("raidId"),
                                       ev.mode or self.cfg.game_mode)
+        elif ev.kind == "insurance":
+            if history:
+                return
+            payload.update(self._map_named(ev))
         elif ev.kind == "flea":
             if history:
                 return
@@ -343,6 +440,68 @@ class GameLink:
         if not repeat:
             self.events.appendleft(payload)
         self.web.publish("gamelog", payload)
+
+    def _map_named(self, ev: gamelogs.Event) -> dict:
+        """tarkov.dev's name, id and raid length for the map in an event."""
+        name = (ev.data.get("map") or "").lower()
+        for m in (self.data_for(ev.mode or self.cfg.game_mode, "maps", fetch=True) or []) if name else []:
+            if (m.get("nameId") or "").lower() == name:
+                return {"name": m["name"], "normalizedName": m["normalizedName"], "mapId": m.get("id"),
+                        "minutes": m.get("raidDuration")}
+        return {}
+
+    def _raid_from(self, ev: gamelogs.Event, payload: dict) -> dict:
+        payload["mode"] = ev.mode or self.cfg.game_mode
+        raid = {k: payload.get(k) for k in ("map", "name", "normalizedName", "mapId", "raidId", "time", "scav", "mode", "minutes")}
+        raid["since"] = time.time()
+        if raid["raidId"] in self._starts:
+            raid["started"] = self._starts[raid["raidId"]]
+        return raid
+
+    def _raid_so_far(self, ev: gamelogs.Event, payload: dict) -> None:
+        """RaidReady started after Tarkov: pick up the raid you're in, if any.
+        (The files are read one after another, so ends come after every start.)"""
+        when = gamelogs._when(ev.time)
+        since = when.timestamp() if when else 0
+        if ev.kind == "raid_end":
+            if self.raid and ev.time >= self.raid["time"]:
+                self.raid = None
+        elif time.time() - since < RAID_MAX:
+            payload.update(self._map_named(ev))
+            self.raid = dict(self._raid_from(ev, payload), since=since)
+            self._raid_id = self.raid["raidId"]
+
+    def _ask_what_was_done(self, raid: dict, ev: gamelogs.Event) -> None:
+        """A PMC raid ended: the window lists its map's open quest parts to tick
+        (the logs never say which you did). Raids you haven't gone through yet
+        wait, one per map: a transit starts the next raid straight away."""
+        if not self.cfg.logs.recap or not raid.get("mapId") or raid.get("mode") != self.cfg.game_mode:
+            return
+        recap = {k: raid.get(k) for k in ("name", "normalizedName", "mapId", "raidId", "time")}
+        recap.update(ended=ev.time, ticked=list(self._ticked), unsure=list(self._unsure),
+                     screenshots=self.cfg.logs.screenshots and self.cfg.logs.spot_ticks)
+        self.recaps = [recap] + [r for r in self.recaps if r["mapId"] != recap["mapId"]][:RECAPS - 1]
+
+    def recaps_done(self) -> dict:
+        """You've gone through the list (or closed it)."""
+        self.recaps = []
+        return {"recaps": []}
+
+    def check_scav(self) -> None:
+        """Say when your Scav is ready: once, and not in the middle of a raid."""
+        scav = self.scav_state()
+        due = scav["readyAt"] if scav else None
+        if due and due > time.time():
+            self._scav_due = due
+        elif self._scav_due and due != self._scav_due:
+            self._scav_due = None
+        elif self._scav_due and not self.raid_state():
+            self._scav_due = None
+            payload = {"kind": "scav_ready", "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+            self.events.appendleft(payload)
+            self.web.publish("gamelog", payload)
+            if self.cfg.logs.sound_scav:
+                sounds.play("scav")
 
     def _sync(self, reason: str, delay: float) -> None:
         syncer = getattr(self.web, "syncer", None)
@@ -362,8 +521,12 @@ class GameLink:
         when a raid ends (the game can crash), so it also ends on its own after
         a while; no raid lasts that long."""
         raid = self.raid
-        if raid and time.time() - raid["since"] > RAID_MAX:
-            self.raid = raid = None
+        if raid:
+            end = raid["since"] + RAID_MAX
+            if raid.get("started") and raid.get("minutes") and not raid.get("scav"):
+                end = min(end, raid["started"] + raid["minutes"] * 60 + OVERTIME)
+            if time.time() > end:
+                self.raid = raid = None
         return dict(raid) if raid else None
 
     def scan(self) -> dict:

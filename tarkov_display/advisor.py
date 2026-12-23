@@ -221,6 +221,8 @@ def quest_states(tasks: List[dict], progress: dict, traders: Optional[List[dict]
             s = "done"
         elif not for_faction(task, faction):
             s = "other"
+        elif task["id"] in accepted:
+            pass  # you've taken it in game, whatever level or trader standing it's said to need
         elif (task.get("minPlayerLevel") or 0) > level or quest_blocks(task, progress, traders):
             s = "locked"
         else:

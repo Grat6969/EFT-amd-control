@@ -135,6 +135,11 @@ class LogsConfig:
     profile: bool = False    # get your public profile from tarkov.dev (sends your account id there)
     kit_reminder: bool = True  # when you queue, remind you to open your tarkov.dev page during the raid (logs the kit you bring)
     screenshots: bool = False  # dot on the map from your own in-raid screenshots' file names
+    spot_ticks: bool = True  # ... and tick the quest part done where the screenshot was taken (see spots.py)
+    recap: bool = True       # after a PMC raid, list the quest parts of that map to tick
+    sound_raid: bool = True  # a sound when a raid is about to start and Tarkov isn't the window in front
+    sound_scav: bool = True  # ... and when your Scav is ready
+    levels_checked: List[str] = field(default_factory=list)  # game modes whose level versions before 1.20 could have misread, looked at
     scav_minutes: int = 0    # your Scav cooldown as the game shows it (0 = no timer)
     scav_started: float = 0.0  # when your last Scav raid started (from the logs)
 

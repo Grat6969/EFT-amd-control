@@ -5,6 +5,8 @@ import { close as closeItem, openItemPanel, refreshPanel } from "./item.js";
 import { ALWAYS, hidden, NAV, noteOpened, PAGES, startPage } from "./layout.js";
 import { fmt, h, icon, mount, tarkovTime, toast, TOKEN } from "./lib.js";
 import { onGameEvent } from "./link.js";
+import { drawRaidClock } from "./raidclock.js";
+import { drawRecapChip, openRecap, startRecap } from "./recap.js";
 import { dataset, emit, invalidate, loadBoot, loadItems, on, peek, searchItems, setPricewatch, store } from "./store.js";
 
 const VIEW_NAMES = new Set(PAGES.map(([name]) => name));
@@ -95,8 +97,12 @@ function drawFoot() {
 
 // In-game time for both raid times (left / right), updated every few seconds.
 const clockEl = h("span.chip-status.tclock", { title: "Tarkov time for the two raid times. 21:00-06:00 counts as night (Insomnia, Thirsty). Factory and Labs have fixed times." });
+const raidEl = h("span.chip-status.raid-clock");
+const recapEl = h("button.chip-status.recap-chip", { type: "button", title: "Tick the quest parts you did in your last raid", onclick: () => { openRecap(); recapEl.style.display = "none"; } });
 const scavEl = h("a.chip-status.scav-chip", { href: "#/settings", title: "Scav cooldown, from your last Scav raid in the logs. Set your cooldown in Settings → Game log reader." });
 function drawClock() {
+  drawRaidClock(raidEl);
+  drawRecapChip(recapEl);
   const scav = store.state?.scav;
   if (scav?.readyAt) {
     const left = scav.readyAt * 1000 - Date.now();
@@ -117,6 +123,8 @@ function drawStatus() {
   const active = watcher.includes("applied");
   const pricesAge = st.prices?.updated ? fmt.ago(st.prices.updated) : "never";
   mount(statusEl,
+    raidEl,
+    recapEl,
     scavEl,
     clockEl,
     h("a.chip-status" + (active ? ".on" : ""), { href: "#/display", title: watcher },
@@ -209,7 +217,7 @@ function connect() {
   es.addEventListener("state", json((s) => {
     const prevPrices = store.state?.prices?.updated;
     store.state = s;
-    drawStatus(); drawFoot();
+    drawStatus(); drawFoot(); drawClock();
     if (s.prices?.updated && s.prices.updated !== prevPrices && prevPrices !== undefined) loadItems().catch(() => {});
     emit("state");
   }));
@@ -283,8 +291,10 @@ async function boot() {
   setInterval(drawStatus, 30000);
   drawClock();
   setInterval(drawClock, 1000);
+  if (!POPOUT) startRecap();
   connect();
   await route();
+  if (!POPOUT) emit("state");  // a raid that ended while the window was closed
 }
 
 boot();

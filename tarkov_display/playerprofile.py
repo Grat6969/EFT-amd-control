@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
+from . import staticapi
 from .client import TarkovClient
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,6 @@ URLS = (
 )
 FOLDERS = {"regular": "profile", "pve": "pve"}
 MIN_GAP = 10 * 60          # don't ask tarkov.dev more often than this
-LEVELS_QUERY = "query Levels { playerLevels { level exp } }"
 # Skills worth naming in the export (others only if they're high).
 KEY_SKILLS = ("Strength", "Endurance", "Metabolism", "Health", "Vitality", "StressResistance", "Charisma",
               "HideoutManagement", "Crafting", "Search", "Perception", "Attention", "Sniping", "Troubleshooting")
@@ -122,6 +122,7 @@ def raid_stats(stats: Any, side: str) -> dict:
 
 
 def level_for(experience: Optional[float], levels: Optional[List[dict]]) -> Optional[int]:
+    """``levels``: the experience you have in all when you reach each level (staticapi.player_levels)."""
     if experience is None or not levels:
         return None
     level = 1
@@ -129,6 +130,13 @@ def level_for(experience: Optional[float], levels: Optional[List[dict]]) -> Opti
         if isinstance(row.get("exp"), (int, float)) and experience >= row["exp"]:
             level = row.get("level") or level
     return level
+
+
+def misread_level(experience: float, levels: List[dict]) -> int:
+    """The level versions before 1.20 worked out, far too high: they took what
+    each level adds for the total it takes (2,000,000 made level 65, not 32)."""
+    adds = [(b["level"], b["exp"] - a["exp"]) for a, b in zip(levels, levels[1:])]
+    return max([level for level, add in adds if experience >= add], default=1)
 
 
 # -- the kit on your PMC, attachments and all ----------------------------------------------
@@ -265,7 +273,7 @@ class ProfileStore:
     def levels(self, client: TarkovClient) -> Optional[List[dict]]:
         if self._levels is None:
             try:
-                self._levels = client.query(LEVELS_QUERY).get("playerLevels") or None
+                self._levels = staticapi.player_levels(client)
             except Exception as exc:
                 log.info("Couldn't get the XP table from tarkov.dev: %s", exc)
         return self._levels

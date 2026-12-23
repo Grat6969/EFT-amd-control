@@ -6,8 +6,12 @@ logs as they grow, and turns a few kinds of lines into events:
 
   * session mode (PvP / PvE)
   * quest started / failed / finished
-  * loading into a raid (which map) and leaving it
+  * loading into a raid (which map), the raid starting, and leaving it
   * a flea market item sold
+  * insurance coming back
+
+There's no line for one part of a quest being done, for surviving a raid, or
+for hideout builds.
 
 It can also read every session still on disk for a short raid history
 (map, time, queue, length, ping) for the "Ask Claude" export.
@@ -39,6 +43,7 @@ UNINSTALL_KEYS = [
 ROUBLES = "5449016a4bdc2d6f028b456f"
 FLEA_SOLD_TEMPLATE = "5bdabfb886f7743e152e867e"
 QUEST_STATUS = {10: "started", 11: "failed", 12: "finished"}
+FLEA_MESSAGE, INSURANCE_MESSAGE = 4, 8
 MODES = {"regular": "regular", "pvp": "regular", "pve": "pve", "pvpseason": "seasonal", "seasonal": "seasonal",
          "szn": "seasonal"}
 
@@ -51,7 +56,8 @@ SESSION_FOLDER = re.compile(r"^log_(\d{4})\.(\d{1,2})\.(\d{1,2})_(\d{1,2})-(\d{1
 
 @dataclass
 class Event:
-    kind: str                 # "mode" | "account" | "matching" | "quest" | "raid" | "raid_end" | "flea"
+    kind: str                 # "mode" | "account" | "matching" | "quest" | "raid" | "raid_starting" |
+    #                           "raid_started" | "raid_end" | "flea" | "insurance"
     time: str                 # "2025-11-20 19:45:12" as written in the log (local time)
     data: Dict = field(default_factory=dict)
     mode: Optional[str] = None  # game mode the event happened in, when known
@@ -192,6 +198,10 @@ def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _count(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
@@ -222,6 +232,11 @@ def parse_entry(when: str, header: str, body: str) -> Optional[Event]:
         if pid:
             data["profileId"] = pid.group(1)
         return Event("raid", when, data)
+    last = header.rsplit("|", 1)[-1]
+    if last.startswith("GameStarting"):  # the countdown before a PMC raid
+        return Event("raid_starting", when)
+    if last.startswith("GameStarted"):   # you can move: the raid's clock is running
+        return Event("raid_started", when)
     if "Got notification | UserMatchOver" in header:
         data = _dict(_json(body))
         return Event("raid_end", when, {"map": data.get("location"), "raidId": data.get("shortId")})
@@ -241,12 +256,18 @@ def parse_entry(when: str, header: str, body: str) -> Optional[Event]:
         template = template if isinstance(template, str) else ""
         if isinstance(kind, int) and kind in QUEST_STATUS and template:
             return Event("quest", when, {"questId": template.split(" ")[0], "status": QUEST_STATUS[kind]})
-        if kind == 4 and template.split(" ")[0] == FLEA_SOLD_TEMPLATE:
+        if kind == INSURANCE_MESSAGE:
+            items = [i for i in _list(_dict(message.get("items")).get("data")) if isinstance(i, dict)]
+            inside = {i.get("_id") for i in items}  # attachments and what's in a rig hang off another item
+            keep = _count(message.get("maxStorageTime"))
+            return Event("insurance", when, {"map": _dict(message.get("systemData")).get("location"),
+                                             "count": sum(1 for i in items if i.get("parentId") not in inside),
+                                             "hours": round(keep / 3600) or None})
+        if kind == FLEA_MESSAGE and template.split(" ")[0] == FLEA_SOLD_TEMPLATE:
             sold = _dict(message.get("systemData"))
-            items = _dict(message.get("items")).get("data")
             roubles = sum(
                 _count(_dict(i.get("upd")).get("StackObjectsCount"))
-                for i in (items if isinstance(items, list) else [])
+                for i in _list(_dict(message.get("items")).get("data"))
                 if isinstance(i, dict) and i.get("_tpl") == ROUBLES
             )
             return Event("flea", when, {"itemId": sold.get("soldItem"), "count": _count(sold.get("itemCount")) or 1,

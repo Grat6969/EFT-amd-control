@@ -154,6 +154,50 @@ def _():
     return f"{w1}x{h1}, at 150% {w2}x{h2}"
 
 
+@check("note in the corner of the screen (a quest part ticked)")
+def _():
+    import ctypes
+
+    from tarkov_display.popup import ACCENT, create_host, make_dpi_aware, monitor_bounds
+
+    make_dpi_aware()
+    host = create_host()
+    if host is None:
+        raise Skip("no display for Tk on this machine")
+    stop, seen = threading.Event(), {}
+    before = ctypes.windll.user32.GetForegroundWindow()
+    host.show("Quest part done", "Checking", [], [("✓", "Locate and obtain the bronze pocket watch on Customs", ACCENT)], "",
+              (700, 500), 5, corner=True)
+
+    def look():
+        seen.update(rect=host.rect, front=ctypes.windll.user32.GetForegroundWindow(), visible=host.win is not None and host.win.winfo_viewable())
+        stop.set()
+
+    host.root.after(1500, look)
+    host.run(stop)
+    left, top, right, bottom = monitor_bounds((700, 500))
+    x, y, w, h = seen["rect"]
+    assert seen["visible"], "the note never appeared"
+    assert x - left < (right - left) * 0.1 and y - top < (bottom - top) * 0.15, f"the note is at {x},{y}"
+    assert seen["front"] == before, "the note took the focus from the window in front"
+    return f"{w}x{h} at {x},{y} on {right - left}x{bottom - top}"
+
+
+@check("sounds (raid starting, Scav ready)")
+def _():
+    from tarkov_display import sounds
+
+    try:
+        for name in sounds.SOUNDS:
+            sounds.play_now(name)
+    except RuntimeError as exc:  # a build server without a sound card
+        import winsound
+
+        winsound.PlaySound(None, 0)
+        raise Skip(f"{exc}")
+    return ", ".join(sounds.SOUNDS)
+
+
 def render(text: str, size: int = 13):
     """``text`` in a Tarkov-like tooltip (light text on dark grey), as BGRA."""
     try:

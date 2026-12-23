@@ -105,7 +105,7 @@ export function objectiveDone(o) {
   return objectiveProgress(o) >= objectiveTarget(o);
 }
 
-function progressControl(o) {
+export function progressControl(o) {
   const target = objectiveTarget(o), have = objectiveProgress(o);
   const set = (n) => setProgress({ op: "objective", id: o.id, count: Math.max(0, Math.min(target, n)) });
   if (target === 1) {

@@ -47,6 +47,14 @@ def place_beside(cursor, size, bounds, gap: int = 30):
     return px, py
 
 
+def place_in_corner(size, bounds):
+    """Top-left corner for a note during a raid: high on the left, where the
+    game shows nothing, and out of the way of the middle of the screen."""
+    (w, h), (left, top, right, bottom) = size, bounds
+    margin = round((bottom - top) * 0.03)
+    return max(left, min(left + margin, right - w)), max(top, min(top + 2 * margin, bottom - h))
+
+
 def monitor_bounds(point):
     """Work area of the monitor under ``point`` (Windows), or None."""
     if sys.platform != "win32":
@@ -104,8 +112,9 @@ class PopupHost:
         self._hide_job = None
 
     def show(self, title: str, subtitle: str, rows: List[Line], notes: List[Line], footer: str,
-             cursor: Tuple[int, int], seconds: float) -> None:
-        self.requests.put((title, subtitle, rows, notes, footer, cursor, seconds))
+             cursor: Tuple[int, int], seconds: float, corner: bool = False) -> None:
+        """Beside the mouse, or with ``corner`` in the corner of the mouse's monitor."""
+        self.requests.put((title, subtitle, rows, notes, footer, cursor, seconds, corner))
 
     def hide_soon(self) -> None:
         """Hide the popup (from any thread; in order with ``show``)."""
@@ -136,7 +145,7 @@ class PopupHost:
         except Exception:
             pass
 
-    def _show(self, title, subtitle, rows, notes, footer, cursor, seconds) -> None:
+    def _show(self, title, subtitle, rows, notes, footer, cursor, seconds, corner=False) -> None:
         tk, scale = self.tk, self.scale
         self.hide()
 
@@ -188,7 +197,7 @@ class PopupHost:
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
         bounds = monitor_bounds(cursor) or (0, 0, win.winfo_screenwidth(), win.winfo_screenheight())
-        px, py = place_beside(cursor, (w, h), bounds)
+        px, py = place_in_corner((w, h), bounds) if corner else place_beside(cursor, (w, h), bounds)
         win.geometry(f"+{px}+{py}")
         self.win = win
         self.rect = (px, py, w, h)

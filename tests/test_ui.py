@@ -303,3 +303,173 @@ def test_layout_settings(webapp, window):
     go(fresh, "ammo")
     again = open_page()
     again.wait_for_function("() => location.hash === '#/ammo'")
+
+
+# -- around a raid (log events go in as the log reader hands them over) ---------------------------
+
+class Game:
+    """Tarkov's side: quests taken, raids, screenshots."""
+
+    def __init__(self, webapp, monkeypatch):
+        self.webapp = webapp
+        monkeypatch.setattr(webapp, "refresh_after_raid", lambda: False)
+        for name in ("tasks", "maps", "mapimages"):
+            webapp.store.refresh(name)
+
+    def event(self, kind, back=0.0, **data):
+        import time
+
+        from tarkov_display import gamelogs
+
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - back))
+        self.webapp.link._on_event(gamelogs.Event(kind, when, data, "regular"), False)
+        self.webapp.publish("state", self.webapp.state())  # the app's own loop does this twice a second
+
+    def take(self, *names):
+        for name in names:
+            self.event("quest", questId=self.quest(name)["id"], status="started")
+
+    def load(self, where="bigmap", raid="AAAAAA", back=0.0):
+        self.event("raid", map=where, online=True, raidId=raid)
+        self.event("raid_started", back=back)
+
+    def end(self):
+        self.event("raid_end", map=None, raidId=None)
+
+    def shot(self, x, y, z):
+        self.webapp.link._on_position({"x": x, "y": y, "z": z, "time": 1})
+
+    @staticmethod
+    def quest(name):
+        from tests import demo
+
+        return next(q for q in demo.QUESTS if q["name"] == name)
+
+
+@pytest.fixture()
+def game(webapp, monkeypatch):
+    return Game(webapp, monkeypatch)
+
+
+def done(webapp, quest, n=0):
+    return webapp.progress.snapshot()["objectives"].get(Game.quest(quest)["objectives"][n]["id"], 0)
+
+
+def test_the_list_after_a_raid(webapp, window, game):
+    page, open_page = window
+    game.take("Checking", "Bad Rep Evidence", "Shootout Picnic")
+    game.load()
+    game.shot(120.5, 1.8, -100.2)
+    page.wait_for_selector(".toast.good >> text=Ticked Locate and obtain the bronze pocket watch")
+    assert page.locator(".recap").count() == 0
+    game.end()
+    page.wait_for_selector(".recap")
+    text = page.locator(".recap").inner_text()
+    assert "What did you finish on Customs?" in text and "Ticked from your screenshot" in text
+    assert "Obtain the secure folder" in text and "Eliminate 15 Scavs on Woods" not in text  # another map
+    assert "Hand over" not in text  # not done in a raid
+
+    row = page.locator(".recap li", has_text="Obtain the secure folder")
+    row.locator(".obj-check").click()
+    page.wait_for_selector(".recap li.done >> text=Obtain the secure folder")  # stays on the list, ticked
+    assert done(webapp, "Bad Rep Evidence") == 1
+    page.locator(".recap .toast-x").click()
+    assert page.locator(".recap").count() == 0
+    page.locator(".recap-chip").click()  # later: the button at the top brings it back
+    page.wait_for_selector(".recap")
+    page.locator(".recap-foot button").click()
+    page.wait_for_function("() => !document.querySelector('.recap')")
+    page.wait_for_timeout(200)
+    assert webapp.link.recaps == [] and not page.locator(".recap-chip").is_visible()
+
+    # Counted parts, and a window opened after the raid ended.
+    game.load("Woods", "BBBBBB")
+    game.end()
+    page.wait_for_selector(".recap")
+    late = open_page()
+    late.wait_for_selector(".recap >> text=Eliminate 15 Scavs on Woods")
+    late.locator(".recap button[title=More]").click()
+    late.wait_for_function("() => document.querySelector('.recap .stepper span').textContent === '1'")
+    assert done(webapp, "Shootout Picnic") == 1
+    game.load("Woods", "CCCCCC")  # the next raid: out of the way
+    page.wait_for_function("() => !document.querySelector('.recap')")
+
+
+def test_nothing_to_ask_after_a_raid(webapp, window, game):
+    page, _ = window
+    game.take("Shootout Picnic")  # Woods only
+    game.load()
+    game.end()
+    page.wait_for_timeout(700)
+    assert page.locator(".recap").count() == 0 and webapp.link.recaps == []
+
+
+def test_undo_and_which_one(webapp, window, game):
+    page, _ = window
+    game.take("Checking")
+    game.load()
+    game.shot(120.5, 1.8, -100.2)
+    page.wait_for_selector(".toast.good")
+    assert done(webapp, "Checking") == 1
+    page.locator(".toast.good .toast-act").click()
+    page.wait_for_timeout(300)
+    assert done(webapp, "Checking") == 0
+
+    ids = [Game.quest(q)["objectives"][0]["id"] for q in ("Checking", "Bad Rep Evidence")]
+    webapp.publish("gamelog", {"kind": "spot", "time": "2026-12-23 08:00:00", "done": [], "unsure": [
+        {"quest": "q1", "name": "Checking", "part": ids[0], "text": "Obtain the watch", "have": 0, "after": 1, "target": 1},
+        {"quest": "q2", "name": "Bad Rep Evidence", "part": ids[1], "text": "Obtain the folder", "have": 0, "after": 1, "target": 1}]})
+    page.wait_for_selector(".toast.warn")
+    assert page.locator(".toast.warn .toast-act").all_inner_texts() == ["Checking", "Bad Rep Evidence"]
+    page.locator(".toast.warn .toast-act", has_text="Bad Rep").click()
+    page.wait_for_timeout(300)
+    assert done(webapp, "Bad Rep Evidence") == 1 and done(webapp, "Checking") == 0
+
+
+def test_raid_clock(webapp, window, game):
+    page, open_page = window
+    assert not page.locator(".raid-clock").is_visible()
+    game.load(back=65)
+    page.wait_for_function("() => document.querySelector('.raid-clock').textContent.startsWith('Customs: 38:')")
+    small = open_page("?popout=1#/maps/customs")
+    small.wait_for_function("() => document.querySelector('.raid-clock')?.textContent.startsWith('Customs: 38:')")
+    webapp.link.raid["started"] -= 32 * 60
+    webapp.publish("state", webapp.state())
+    page.wait_for_selector(".raid-clock.warn >> text=Customs: 6:")
+    webapp.link.raid["scav"] = True  # no telling how much is left
+    webapp.publish("state", webapp.state())
+    page.wait_for_selector(".raid-clock >> text=in for 33:")
+    game.end()
+    page.wait_for_timeout(1200)
+    assert not page.locator(".raid-clock").is_visible() and not small.locator(".raid-clock").is_visible()
+
+
+def test_the_raid_map_without_pinned_quests(webapp, window, game):
+    page, _ = window
+    game.take("Checking", "Operation Aquarius - Part 1")
+    go(page, "raid", ".note")
+    assert "the 2 quests you've taken in game" in page.locator(".note").first.inner_text()
+    game.load()
+    page.wait_for_selector(".raid-note")
+    shown = lambda: sorted(t.strip() for t in page.locator(".quest-row .marker-note").all_inner_texts())  # noqa: E731
+    assert shown() == ["Checking", "Operation Aquarius - Part 1"] and "Nothing's pinned" in page.locator(".raid-note").inner_text()
+    webapp.progress_change({"op": "pin", "ids": [Game.quest("Checking")["id"]], "pinned": True})
+    page.wait_for_function("() => document.querySelectorAll('.quest-row').length === 1")
+    assert shown() == ["Checking"] and "raid plan's quests only" in page.locator(".raid-note").inner_text()
+
+
+def test_the_new_settings(webapp, window):
+    page, _ = window
+    webapp.app.save = lambda: None
+    go(page, "settings", ".setting")
+    rows = lambda: page.locator(".setting-title").all_inner_texts()  # noqa: E731
+    page.wait_for_selector("text=After a raid, ask what you finished")
+    assert "Tick quest parts from your screenshots" not in rows()  # only once screenshots are read
+    setting = lambda name: page.locator(".setting", has=page.locator(".setting-title", has_text=name))  # noqa: E731
+    setting("Show where you are from your screenshots").locator(".track").click()
+    page.wait_for_selector("text=Tick quest parts from your screenshots")
+    for name, field in (("Tick quest parts", "spot_ticks"), ("After a raid", "recap"), ("raid is about to start", "sound_raid"), ("Scav is ready", "sound_scav")):
+        assert getattr(webapp.app.config.logs, field) is True
+        setting(name).locator(".track").click()
+        page.wait_for_timeout(200)
+        assert getattr(webapp.app.config.logs, field) is False, name
