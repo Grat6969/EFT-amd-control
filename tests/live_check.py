@@ -4,12 +4,11 @@ Downloads the files the app uses, for PvP and PvE, runs every converter, the
 price list and item panels through the app's own code, and checks what comes
 out. Not part of the normal test run (it isn't named test_*); run it with
 
-    python -m tests.live_check [--save DIR] [--graphql]
+    python -m tests.live_check [--save DIR]
 
 --save keeps every downloaded file under DIR, laid out by URL, so the app can
-be replayed on real data. --graphql also tries tarkov.dev's GraphQL API, which
-is often overloaded: its failures are reported but don't fail the check.
-Exits 1 if anything crashes or breaks a hard rule; warnings don't fail it.
+be replayed on real data. Exits 1 if anything crashes or breaks a hard rule;
+warnings don't fail it.
 """
 
 from __future__ import annotations
@@ -221,21 +220,22 @@ def check_mode(rep: Report, mode: str, args) -> None:
             rep.warn("trader without a name", t.get("id"))
 
     db = PriceDB(cache_path=None, game_mode=mode)
-    price_lists = {}
-    for label, fetch in [("price list (data file)", db.fetch_items_files)] + (
-            [("price list (item list)", db.fetch_items_lite)] if mode == "regular" else []):
-        try:
-            items = price_lists[label] = fetch()
-            print(f"  {label:24} ok  {len(items):>5} items")
-            if len(items) < 1000:
-                rep.error(f"[{mode}] {label}: only {len(items)} items")
-            for it in items[:5000]:
-                if not getattr(it, "name", None):
-                    rep.warn(f"{label}: item without a name", getattr(it, "uid", None))
-        except Exception:
-            rep.error(f"[{mode}] {label} crashed:\n{traceback.format_exc()}")
-    # The app's own price list: PvP from the item list, PvE from the data file.
-    app_items = price_lists.get("price list (item list)") or price_lists.get("price list (data file)") or []
+    app_items = []
+    try:
+        app_items = db.fetch_items()
+        print(f"  price list               ok  {len(app_items):>5} items")
+        if len(app_items) < 1000:
+            rep.error(f"[{mode}] price list: only {len(app_items)} items")
+        for it in app_items:
+            if not it.name:
+                rep.warn("price list: item without a name", it.id)
+        for what, n in (("a flea price", sum(1 for it in app_items if it.flea_price)),
+                        ("a trader price", sum(1 for it in app_items if it.best_trader_price))):
+            print(f"  ... with {what:15} {n:>9}")
+            if n < 300:  # a renamed field, not just a quiet market
+                rep.error(f"[{mode}] price list: only {n} items have {what}")
+    except Exception:
+        rep.error(f"[{mode}] price list crashed:\n{traceback.format_exc()}")
     check_price_watch(rep, mode, client, app_items)
 
     try:
@@ -266,13 +266,6 @@ def check_mode(rep: Report, mode: str, args) -> None:
         except Exception:
             rep.error(f"[{mode}] item panel for {item_id} crashed:\n{traceback.format_exc()}")
     print(f"  item panels              ok  {ok}/{len(sample)}")
-
-    if args.graphql:
-        try:
-            gql = datasets._q(datasets.TASKS_QUERY, "tasks")(client)
-            print(f"  GraphQL tasks            ok  {len(gql)} (data files: {len(out.get('tasks') or [])})")
-        except Exception as exc:
-            print(f"  GraphQL tasks            failed (not counted): {str(exc)[:200]}")
 
 
 def check_labels(rep: Report) -> None:
@@ -511,7 +504,6 @@ def dump_quests(tasks: list, maps: list, wanted: str, images: Optional[dict] = N
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--save", type=Path, help="keep downloaded files here")
-    parser.add_argument("--graphql", action="store_true", help="also try the GraphQL API (not counted)")
     parser.add_argument("--items", type=int, default=40, help="random item panels to build per mode")
     parser.add_argument("--dump-quest-maps", action="store_true", help="print PvP quest markers, compressed, to draw elsewhere")
     parser.add_argument("--only-quest-maps", action="store_true", help="only the quest map check, PvP")

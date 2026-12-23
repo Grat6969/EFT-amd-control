@@ -12,7 +12,8 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from tarkov_display.prices import EUR_ID, USD_ID
+USD_ID = "5696686a4bdc2da3298b456a"  # the Dollars item
+EUR_ID = "569668774bdc2da2298b4568"  # the Euros item
 
 rnd = random.Random(7)
 
@@ -132,7 +133,7 @@ for i, (name, short, tags, slots, size, base, avg, trader, tprice) in enumerate(
         "uid": uid, "name": name, "shortName": short, "tags": tags, "basePrice": base,
         "price": int(avg * 0.96) if avg else None, "avg24hPrice": avg,
         "traderName": trader, "traderPrice": tprice, "traderPriceCur": cur if trader else None,
-        "updated": iso(NOW), "slots": slots, "diff24h": 0, "icon": svg_icon(short, (i * 37) % 360),
+        "updated": iso(NOW), "slots": slots, "icon": svg_icon(short, (i * 37) % 360),
         "link": f"https://tarkov.dev/item/{short.lower()}", "wikiLink": "https://escapefromtarkov.fandom.com/wiki/" + name.replace(" ", "_"),
         "_size": size,
     })
@@ -163,8 +164,28 @@ DEALS = {
     "Tetriz": (41000, 72000, 75000),
 }
 for _short, (_week, _day, _low) in DEALS.items():
-    # diff24h is the change over 48 hours in roubles (see prices.parse_lite_items)
-    BY_SHORT[_short].update(price=_low, avg24hPrice=_day, diff24h=_day - _week)
+    # diff48h: the change of the average over 48 hours, in roubles
+    BY_SHORT[_short].update(price=_low, avg24hPrice=_day, diff48h=_day - _week)
+
+
+def price_list(client=None, max_age: float = 300) -> list:
+    """Every item as staticapi.price_list gives it (the app's price list)."""
+    rates = {"₽": 1, "$": next(i["basePrice"] for i in ITEMS if i["uid"] == USD_ID),
+             "€": next(i["basePrice"] for i in ITEMS if i["uid"] == EUR_ID)}
+    out = []
+    for i in ITEMS:
+        avg, diff = i["avg24hPrice"], i.get("diff48h", 0)
+        width, height = (int(x) for x in i["_size"].split("x"))
+        out.append({
+            "id": i["uid"], "name": i["name"], "shortName": i["shortName"], "types": i["tags"], "width": width,
+            "height": height, "basePrice": i["basePrice"], "iconLink": i["icon"], "wikiLink": i["wikiLink"],
+            "link": i["link"], "avg24hPrice": avg, "lastLowPrice": i["price"],
+            "low24hPrice": int(avg * 0.9) if avg else None, "updated": i["updated"],
+            "changeLast48hPercent": round(diff / (avg - diff) * 100, 2) if avg else None,
+            "sellFor": [{"priceRUB": i["traderPrice"] * rates[i["traderPriceCur"]], "vendor": {"name": i["traderName"]}}]
+                       if i["traderName"] else [],
+        })
+    return out
 
 
 def price_history(item_id: str) -> list:
@@ -601,8 +622,6 @@ class DemoClient:
 
     def get_json(self, url):
         time.sleep(self.delay)
-        if url.endswith("/api/v1/items"):
-            return ITEMS
         if url.endswith("maps.json"):
             return MAP_IMAGES
         if url.endswith("wipe-details.json"):
@@ -623,9 +642,10 @@ class DemoClient:
 def install(monkeypatch=None):
     """Make every new DataStore/PriceDB use the demo data (undone after the
     test when a pytest ``monkeypatch`` is given)."""
-    from tarkov_display import datasets, prices
+    from tarkov_display import datasets, prices, staticapi
 
     setattr_ = monkeypatch.setattr if monkeypatch else setattr
+    setattr_(staticapi, "price_list", price_list)
     original_store = datasets.DataStore.__init__
 
     def store_init(self, cache_dir, game_mode="regular", client=None, on_update=None):

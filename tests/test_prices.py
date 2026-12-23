@@ -1,7 +1,6 @@
 import gzip
 import io
 import json
-import re
 import struct
 import urllib.error
 import urllib.request
@@ -9,22 +8,20 @@ import urllib.request
 import pytest
 
 from tarkov_display import prices as prices_mod
-from tarkov_display.client import drop_nulls
+from tarkov_display.client import API_URL, drop_nulls, error_message
 from tarkov_display.matching import ItemMatcher, candidate_lines
 from tarkov_display.ocr import OcrLine, order_by_distance, parse_tesseract_tsv
-from tarkov_display.prices import (
-    EUR_ID, LITE_ITEMS_URL, USD_ID, PriceDB, describe, error_message,
-    parse_graphql_items, parse_hideout, parse_lite_items, parse_tasks, rub,
-)
+from tarkov_display.prices import Item, PriceDB, describe, parse_hideout, parse_items, parse_tasks, rub
 from tarkov_display.profiles import ScanConfig
 from tarkov_display.scanner import capture_rect, ocr_scale
 from tarkov_display.screen import to_bmp
+from tarkov_display.staticapi import STATIC_URL
 
 
-# -- sample data shaped like tarkov.dev's responses ---------------------------
+# -- sample data shaped like the app gets it ----------------------------------
 
 def raw_item(id, name, short, avg=None, low=None, w=1, h=1, types=(), sell=()):
-    """One item from the GraphQL ``items`` query."""
+    """One item as staticapi.price_list gives it."""
     return {
         "id": id, "name": name, "shortName": short, "types": list(types), "width": w, "height": h,
         "basePrice": 1000, "avg24hPrice": avg, "lastLowPrice": low, "low24hPrice": low,
@@ -47,32 +44,22 @@ API_ITEMS = [
 ]
 
 
-def lite_item(uid, name, short, avg=None, low=None, slots=1, tags=(), trader=None, trader_price=None, cur="₽",
-              base=1000):
-    """One entry of /api/v1/items, as built by tarkov.dev's toLiteApiItem()."""
+def item_files():
+    """API_ITEMS as json.tarkov.dev's item and trader files hold them."""
+    items, traders = {}, {}
+    for raw in API_ITEMS:
+        offers = [(o["vendor"]["name"], o["priceRUB"]) for o in raw["sellFor"] if o["vendor"]["name"] != "Flea Market"]
+        for name, _ in offers:
+            traders[f"id-{name}"] = {"id": f"id-{name}", "name": f"{name} name", "normalizedName": name.lower()}
+        items[raw["id"]] = dict({k: v for k, v in raw.items() if k not in ("sellFor", "name")}, name=f"{raw['id']} name",
+                                sellToTrader=[{"trader": f"id-{n}", "price": p, "currency": "RUB", "priceRUB": p} for n, p in offers])
     return {
-        "uid": uid, "name": name, "tags": list(tags), "shortName": short, "price": low, "basePrice": base,
-        "avg24hPrice": avg, "traderName": trader, "traderPrice": trader_price,
-        "traderPriceCur": cur if trader else None, "updated": "2026-10-08T00:00:00.000Z", "slots": slots,
-        "diff24h": 1200, "icon": "", "link": f"https://tarkov.dev/item/{uid}", "wikiLink": "", "img": "",
-        "imgBig": "", "img512": "", "image8x": "", "bsgId": uid, "isFunctional": True,
-        "reference": "https://tarkov.dev",
+        "items": {"data": {"items": items, "itemCategories": {}}, "translations": ["$.data.items.*.name"]},
+        "items_en": {"data": {f"{raw['id']} name": raw["name"] for raw in API_ITEMS}},
+        "traders": {"data": traders, "translations": ["$.data.*.name"]},
+        "traders_en": {"data": {t["name"]: t["name"][:-len(" name")] for t in traders.values()}},
     }
 
-
-LITE_ITEMS = [
-    lite_item(USD_ID, "Dollars", "USD", tags=["money"], base=142),
-    lite_item(EUR_ID, "Euros", "EUR", tags=["money"], base=160),
-    lite_item("ledx", "LEDX Skin Transilluminator", "LEDX", 1_050_000, 1_000_000,
-              trader="Therapist", trader_price=780_000),
-    lite_item("gpu", "Graphics card", "GPU", 450_000, 440_000, slots=2, trader="Mechanic", trader_price=300_000),
-    lite_item("rooster", "Golden rooster figurine", "Rooster", 60_000, 58_000, slots=2,
-              trader="Peacekeeper", trader_price=300, cur="$"),
-    lite_item("gun", "Ragman jacket", "Jacket", None, None, trader="Ragman", trader_price=100, cur="€"),
-    lite_item("labskey", "TerraGroup Labs keycard (Red)", "Red", None, None, tags=["noFlea"],
-              trader="Therapist", trader_price=900_000),
-    lite_item("junk", "Nobody buys this", "Junk", 5_000, 4_000),
-]
 
 STATIONS = [
     {"name": "Medstation", "levels": [{"level": 3, "itemRequirements": [{"count": 1, "item": {"id": "ledx"}}]}]},
@@ -91,7 +78,7 @@ TASKS = [
 
 
 def make_items():
-    items = parse_graphql_items(API_ITEMS)
+    items = parse_items(API_ITEMS)
     hideout, quests = parse_hideout(STATIONS), parse_tasks(TASKS)
     for item in items:
         item.hideout = hideout.get(item.id, [])
@@ -111,7 +98,7 @@ def by_id(items, id):
 
 # -- parsing ------------------------------------------------------------------
 
-def test_parse_graphql_items():
+def test_parse_items():
     items = make_items()
     ledx = by_id(items, "ledx")
     assert ledx.best_trader == "Therapist" and ledx.best_trader_price == 780_000
@@ -121,26 +108,6 @@ def test_parse_graphql_items():
     assert gpu.slots == 2 and gpu.size == "2x1" and gpu.per_slot == 225_000
     key = by_id(items, "labskey")
     assert key.flea_banned and key.flea_price is None and key.best_place == "Therapist"
-
-
-def test_parse_lite_items_converts_currencies():
-    items = parse_lite_items(LITE_ITEMS)
-    ledx = by_id(items, "ledx")
-    assert ledx.avg24h == 1_050_000 and ledx.last_low == 1_000_000
-    assert ledx.best_trader == "Therapist" and ledx.best_trader_price == 780_000
-    rooster = by_id(items, "rooster")
-    assert rooster.best_trader == "Peacekeeper" and rooster.best_trader_price == 300 * 142
-    assert rooster.slots == 2 and rooster.per_slot == 30_000
-    assert by_id(items, "gun").best_trader_price == 100 * 160
-    assert by_id(items, "labskey").flea_banned
-    junk = by_id(items, "junk")
-    assert junk.best_trader is None and junk.best_trader_price == 0 and junk.best_place == "Flea Market"
-
-
-def test_parse_lite_items_without_rate_skips_foreign_trader():
-    items = parse_lite_items([i for i in LITE_ITEMS if i["uid"] != USD_ID])
-    rooster = by_id(items, "rooster")
-    assert rooster.best_trader is None and rooster.best_trader_price == 0
 
 
 def test_parse_tasks():
@@ -186,71 +153,53 @@ class FakeResponse:
         pass
 
 
-def http_422(url):
-    body = json.dumps({"errors": ["GraphQL server unavailable. Try again later."]}).encode()
-    return urllib.error.HTTPError(url, 422, "Unprocessable Entity", {}, io.BytesIO(body))
+def http_error(url, status, message):
+    body = json.dumps({"errors": [message]}).encode()
+    return urllib.error.HTTPError(url, status, "Error", {}, io.BytesIO(body))
 
 
 class FakeTarkovDev:
-    def __init__(self, monkeypatch, lite_ok=True, graphql_ok=True, needs_ok=True):
-        self.lite_ok, self.graphql_ok, self.needs_ok = lite_ok, graphql_ok, needs_ok
+    """json.tarkov.dev with the item and trader files. Hideout and quests
+    aren't there, so the app asks for those the old way (``needs_ok``)."""
+
+    def __init__(self, monkeypatch, items_ok=True, needs_ok=True):
+        self.items_ok, self.needs_ok = items_ok, needs_ok
         self.calls = []
+        self.files = item_files()
         monkeypatch.setattr(urllib.request, "urlopen", self.urlopen)
 
     def kinds(self):
-        return [c[0] for c in self.calls]
+        return [kind for kind, _ in self.calls]
 
     def urlopen(self, req, timeout):
         assert req.get_header("Accept") == "application/json"
-        if req.full_url == LITE_ITEMS_URL:
-            self.calls.append(("lite", None))
-            if not self.lite_ok:
-                raise http_422(req.full_url)
-            return FakeResponse(gzip.compress(json.dumps(LITE_ITEMS).encode()), {"Content-Encoding": "gzip"})
+        if req.full_url.startswith(STATIC_URL):
+            mode, name = req.full_url[len(STATIC_URL):].split("/", 1)
+            self.calls.append((name, mode))
+            if name not in self.files or not self.items_ok:
+                raise http_error(req.full_url, 503, "Try again later.")
+            return FakeResponse(gzip.compress(json.dumps(self.files[name]).encode()), {"Content-Encoding": "gzip"})
+        assert req.full_url == API_URL, f"nothing else should be asked: {req.full_url}"
         query = json.loads(req.data)["query"]
-        if "hideoutStations" in query:
-            kind, ok, data = "hideout", self.needs_ok, {"hideoutStations": STATIONS}
-        elif "tasks(" in query:
-            kind, ok, data = "tasks", self.needs_ok, {"tasks": TASKS}
-        else:
-            limit = int(re.search(r"limit: (\d+)", query).group(1))
-            offset = int(re.search(r"offset: (\d+)", query).group(1))
-            kind, ok, data = "items", self.graphql_ok, {"items": API_ITEMS[offset:offset + limit]}
+        kind, data = ("needs", {"hideoutStations": STATIONS}) if "hideoutStations" in query else ("needs", {"tasks": TASKS})
         self.calls.append((kind, query))
-        if not ok:
-            raise http_422(req.full_url)
+        if not self.needs_ok:
+            raise http_error(req.full_url, 410, "GraphQL server retired.")
         return FakeResponse(json.dumps({"data": data}).encode())
 
 
-def test_regular_mode_uses_item_list(monkeypatch):
+@pytest.mark.parametrize("mode", ["regular", "pve"])
+def test_prices_come_from_the_mode_s_data_file(monkeypatch, mode):
     api = FakeTarkovDev(monkeypatch)
-    d = PriceDB()
+    d = PriceDB(game_mode=mode)
     assert d.refresh() is True and d.error is None
-    assert api.kinds() == ["lite", "hideout", "tasks"]
-    ledx = by_id(d.items, "ledx")
-    assert ledx.flea_price == 1_050_000
-    assert ledx.hideout == ["Medstation 3 x1"] and ledx.quests == ["Private Clinic x2 FiR"]
-    assert by_id(d.items, "rooster").best_trader_price == 300 * 142
-
-
-def test_falls_back_to_paged_graphql(monkeypatch):
-    monkeypatch.setattr(prices_mod, "PAGE_SIZE", 3)
-    api = FakeTarkovDev(monkeypatch, lite_ok=False)
-    d = PriceDB()
-    assert d.refresh() is True
-    item_queries = [q for kind, q in api.calls if kind == "items"]
-    assert [re.search(r"offset: (\d+)", q).group(1) for q in item_queries] == ["0", "3", "6"]
+    assert api.calls[:4] == [("items", mode), ("items_en", mode), ("traders", mode), ("traders_en", mode)]
     assert len(d.items) == len(API_ITEMS)
+    ledx = by_id(d.items, "ledx")
+    assert ledx.name == "LEDX Skin Transilluminator" and ledx.flea_price == 1_050_000
+    assert ledx.best_trader == "Therapist" and ledx.best_trader_price == 780_000
+    assert ledx.hideout == ["Medstation 3 x1"] and ledx.quests == ["Private Clinic x2 FiR"]
     assert by_id(d.items, "gpu").size == "2x1"
-
-
-def test_pve_never_uses_item_list(monkeypatch):
-    # tarkov.dev's plain list returns PvP prices even for /pve/.
-    api = FakeTarkovDev(monkeypatch)
-    d = PriceDB(game_mode="pve")
-    assert d.refresh() is True
-    assert "lite" not in api.kinds()
-    assert all("gameMode: pve" in q for kind, q in api.calls)
 
 
 def test_fresh_refresh_skips_the_shared_file_cache(monkeypatch):
@@ -266,12 +215,23 @@ def test_fresh_refresh_skips_the_shared_file_cache(monkeypatch):
 
 
 def test_error_message_when_tarkov_dev_is_down(monkeypatch):
-    FakeTarkovDev(monkeypatch, lite_ok=False, graphql_ok=False)
-    d = PriceDB()
+    api = FakeTarkovDev(monkeypatch, items_ok=False)
+    d = db()
     assert d.refresh() is False
-    assert "422" in d.error and "GraphQL server unavailable" in d.error
+    assert d.error == "HTTP 503: Try again later."
+    assert api.kinds() == ["items"]  # one request, no second source to wait for
+    assert len(d.items) == len(API_ITEMS)  # the last prices stay
     assert error_message(b"", 500, "Server Error") == "HTTP 500 Server Error"
     assert error_message(b'{"errors": [{"message": "Bad"}]}', 400, "Bad Request") == "HTTP 400: Bad"
+
+
+@pytest.mark.parametrize("broken", [{"errors": ["busy"]}, {"data": {"items": {}}}])
+def test_a_broken_item_file_keeps_the_last_prices(monkeypatch, broken):
+    api = FakeTarkovDev(monkeypatch)
+    api.files["items"] = broken
+    d = db()
+    assert d.refresh() is False and d.error
+    assert len(d.items) == len(API_ITEMS)
 
 
 def test_prices_load_when_quest_and_hideout_requests_fail(monkeypatch):
@@ -294,18 +254,22 @@ def test_requirements_not_refetched_while_fresh(monkeypatch):
     d = PriceDB()
     d.refresh()
     api.calls.clear()
-    d.refresh()
-    assert api.kinds() == ["lite"]
+    prices_mod.staticapi.clear_cache()
+    assert d.refresh() is True
+    assert api.kinds() == ["items", "items_en", "traders", "traders_en"]
     assert by_id(d.items, "ledx").quests == ["Private Clinic x2 FiR"]
 
 
 def test_partial_graphql_answers_are_used(monkeypatch):
     # tarkov.dev leaves nulls where single entries failed and still sends the rest.
-    api = FakeTarkovDev(monkeypatch, lite_ok=False)
+    api = FakeTarkovDev(monkeypatch)
     real = api.urlopen
 
     def urlopen(req, timeout):
-        body = json.loads(real(req, timeout).body)
+        response = real(req, timeout)
+        if req.full_url != API_URL:
+            return response
+        body = json.loads(response.body)
         for value in body["data"].values():
             value.insert(0, None)
             for entry in value:
@@ -433,25 +397,9 @@ def test_describe_details():
     assert "Hideout: Medstation 3 x1" in lines
     assert "Quests: Private Clinic x2 FiR" in lines
     assert "can't be sold" in describe(by_id(d.items, "labskey"))[1]
-    lite = parse_lite_items(LITE_ITEMS)
-    assert any("(2 slots)" in l for l in describe(by_id(lite, "rooster")))
+    # Saved by an older version, whose price list gave slots but no size.
+    assert any("(2 slots)" in l for l in describe(Item("rooster", "Golden rooster figurine", "Rooster", avg24h=60_000, slots=2)))
     assert rub(1234567) == "1 234 567 ₽" and rub(None) == "-"
-
-
-def test_item_list_error_object_falls_back(monkeypatch):
-    api = FakeTarkovDev(monkeypatch)
-    real = api.urlopen
-
-    def urlopen(req, timeout):
-        if req.full_url == LITE_ITEMS_URL:
-            api.calls.append(("lite", None))
-            return FakeResponse(json.dumps({"errors": ["busy"]}).encode())
-        return real(req, timeout)
-
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    d = PriceDB()
-    assert d.refresh() is True
-    assert "items" in api.kinds() and len(d.items) == len(API_ITEMS)
 
 
 def test_ocr_scale_respects_engine_limit():

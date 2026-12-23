@@ -489,12 +489,11 @@ If another program already uses one of these, Windows gives it to that program; 
 - **[tarkov.dev](https://tarkov.dev)**: a free, open-source community project built from
   the game's own data, live flea market scans, and the official
   [server status page](https://status.escapefromtarkov.com/). The app reads the same
-  data files tarkov.dev's website loads (`json.tarkov.dev`), and only falls back to
-  their GraphQL API, which is often overloaded ("GraphQL server unavailable"). Prices
-  refresh every 15 minutes, and right after each raid with the game log reader on;
-  quests, hideout and the rest every few hours. Item price histories (the 7-day chart
-  and the price watch) come from the same files. Everything is cached, so the app still
-  works offline with the last data it downloaded.
+  data files tarkov.dev's website loads (`json.tarkov.dev`). Prices refresh every 15
+  minutes, and right after each raid with the game log reader on; quests, hideout and
+  the rest every few hours. Item price histories (the 7-day chart and the price watch)
+  come from the same files. Everything is cached, so the app still works offline with
+  the last data it downloaded.
 - **tarkov.dev's website data on GitHub**: which map images exist (and who made them),
   how their interactive maps place game positions (for quest markers), and wipe dates.
 - **Map images** are made by the community artists credited on each map. The **Quests**

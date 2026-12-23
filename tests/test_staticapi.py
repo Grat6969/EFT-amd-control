@@ -455,7 +455,7 @@ def test_price_history():
         staticapi.price_history(bad, "ledx")
 
 
-def test_prices_from_files_for_pve_and_as_pvp_fallback():
+def test_prices_from_files_in_both_modes():
     data = {k.replace("regular/", "pve/"): v for k, v in files().items()}
     pve = PriceDB(game_mode="pve")
     pve.client = StaticClient("pve", data=data)
@@ -466,7 +466,6 @@ def test_prices_from_files_for_pve_and_as_pvp_fallback():
     assert ledx.hideout == ["Medstation 1 x1"] and ledx.quests == ["Debut x2 FiR"]
     assert pve.client.queries == []
 
-    # PvP: the plain item list fails, the data file answers.
     pvp = PriceDB()
     pvp.client = StaticClient()
     assert pvp.refresh() is True
