@@ -213,3 +213,14 @@ def test_logs_folder_locations(tmp_path):
     assert gamelogs.default_folder(f"  {session}  ") == tmp_path / "Logs"
     assert gamelogs.default_folder(str(tmp_path / "missing")) is None
     assert gamelogs.default_folder(str(tmp_path / "missing")) is None
+
+
+def test_a_follower_stopped_before_it_starts_stays_stopped(tmp_path):
+    seen = []
+    app, _ = make_session(tmp_path, "log_2026.12.09_10-00-00_1")
+    append(app, RAID)
+    follower = LogFollower(tmp_path, lambda ev, history: seen.append(ev), poll=0.01)
+    follower.stop()
+    follower.start()
+    time.sleep(0.1)
+    assert seen == [] and follower._thread is None

@@ -1431,8 +1431,11 @@ class WebApp:
                 self.publish("state", state)
                 last_state = state
             self._watch_after_update()
-            self.link.check_scav()
-            self.link.note_read()
+            try:
+                self.link.check_scav()
+                self.link.note_read()
+            except Exception:  # this loop also notices when the window closes: it has to go on
+                log.exception("a background check failed")
             now = time.time()
             with self._lock:
                 clients, ever, left = self._clients, self._ever_connected, self._last_left

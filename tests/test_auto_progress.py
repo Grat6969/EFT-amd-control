@@ -309,6 +309,58 @@ def test_catches_up_on_sessions_it_was_not_open_for(web, tmp_path):  # noqa: F81
     assert not [d for e, d in web.published if e == "gamelog"]
 
 
+def test_catching_up_comes_before_the_newest_session(web, tmp_path):  # noqa: F811
+    """Failed in a session RaidReady didn't see, taken again in the one on now."""
+    import os
+
+    from test_gamelogs import append, line, make_session, quest
+
+    now, chumming = datetime.now(), demo_task("Bad Rep Evidence")["id"]
+    for name, days, status in (("log_2026.12.05_10-00-00_1", 2, 11), ("log_2026.12.09_10-00-00_1", 0, 10)):
+        app, notes = make_session(tmp_path / "Logs", name)
+        day = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+        append(app, line("00:00:01", "application", "Session mode: Regular", day, ""))
+        append(notes, quest("00:00:02", chumming, status, day))
+        os.utime(notes, ((now - timedelta(days=days)).timestamp(),) * 2)
+    logs = web.app.config.logs
+    logs.path, logs.enabled, logs.read_at = str(tmp_path / "Logs"), True, (now - timedelta(days=5)).timestamp()
+    web.link.start_logs()
+    for _ in range(100):
+        snap = web.progress.snapshot()
+        if chumming in snap["accepted"]:
+            break
+        time.sleep(0.05)
+    time.sleep(0.2)
+    snap = web.progress.snapshot()
+    assert chumming in snap["accepted"] and chumming not in snap["failed"]
+
+
+def test_noting_how_far_the_logs_were_read(web, tmp_path, monkeypatch):  # noqa: F811
+    from test_gamelogs import make_session
+
+    make_session(tmp_path / "Logs", "log_2026.12.09_10-00-00_1")
+    saves = []
+    monkeypatch.setattr(web.app, "save", lambda: saves.append(1))
+    web.link.logs_change({"enabled": True, "path": str(tmp_path / "Logs")})
+    for _ in range(100):
+        if web.link.follower.session:
+            break
+        time.sleep(0.05)
+    saves.clear()
+    web.link.note_read()
+    assert saves == []  # just started: not every half second
+    web.app.config.logs.read_at -= 400
+    web.link.note_read()
+    assert saves == [1] and web.app.config.logs.read_at > time.time() - 5
+
+    def busy():
+        raise PermissionError("config.json is in use")
+
+    monkeypatch.setattr(web.app, "save", busy)
+    web.link.stop_logs()  # closing RaidReady must go on (it puts the display back next)
+    assert web.link.follower is None
+
+
 def test_sounds_are_real_wav_files():
     import io
     import wave

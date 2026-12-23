@@ -361,19 +361,26 @@ class LogFollower:
         self.last_event: Optional[Event] = None
         self.error: Optional[str] = None
         self._stop = threading.Event()
+        self._start_lock = threading.Lock()
         self._check_lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="GameLogs", daemon=True)
-        self._thread.start()
+        """Start following, unless it was stopped before it got here."""
+        with self._start_lock:
+            if self._stop.is_set():
+                return
+            self._thread = threading.Thread(target=self._run, name="GameLogs", daemon=True)
+            self._thread.start()
 
     def stop(self, wait: bool = True) -> None:
         """Stop following; by default waits for a read in progress to finish
         so a replacement follower can't report the same lines twice."""
-        self._stop.set()
-        if wait and self._thread and self._thread is not threading.current_thread():
-            self._thread.join(timeout=10)
+        with self._start_lock:
+            self._stop.set()
+            thread = self._thread
+        if wait and thread and thread is not threading.current_thread():
+            thread.join(timeout=10)
 
     def _run(self) -> None:
         while not self._stop.is_set():

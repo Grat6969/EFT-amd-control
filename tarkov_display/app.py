@@ -66,6 +66,7 @@ class App:
         self.scanner = None
         self.scan_results: "queue.Queue" = queue.Queue()
         self._scanning = threading.Lock()
+        self._saving = threading.Lock()
         self.hotkeys = None
         self.hover = None
         # Set by the app window (webapp.py); the defaults suit the command line.
@@ -79,7 +80,8 @@ class App:
         atexit.register(self.shutdown)
 
     def save(self) -> None:
-        save_config(self.config, self.config_path)
+        with self._saving:  # the window, the log reader and the background loop all save
+            save_config(self.config, self.config_path)
 
     def select_profile(self, name: str) -> None:
         if name not in self.config.profiles:

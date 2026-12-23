@@ -151,14 +151,21 @@ class GameLink:
         if not self.folder:
             log.info("Game log reader: Tarkov's Logs folder wasn't found")
             return
-        since, self.cfg.logs.read_at = self.cfg.logs.read_at, time.time()
         self.follower = gamelogs.LogFollower(self.folder, self._on_event)
-        self.follower.start()
-        if since:
-            threading.Thread(target=self._catch_up, args=(self.folder, since), name="CatchUp", daemon=True).start()
+        threading.Thread(target=self._catch_up_and_follow, args=(self.follower, self.folder), name="CatchUp", daemon=True).start()
         if self.cfg.logs.screenshots:
             self.shots = screenshots.ScreenshotWatcher(screenshots.default_folder(), self._on_position)
             self.shots.start()
+
+    def _catch_up_and_follow(self, follower: gamelogs.LogFollower, folder: Path) -> None:
+        """The older sessions first: a quest failed in one of them and taken
+        again in the newest is one you're on. (A follower stopped meanwhile
+        doesn't start.)"""
+        now, since = time.time(), self.cfg.logs.read_at
+        if since:  # 0: the first time with a version that keeps track
+            self._catch_up(folder, since)
+        self.cfg.logs.read_at = now
+        follower.start()
 
     def _catch_up(self, folder: Path, since: float) -> None:
         """Quests from the time RaidReady wasn't open: game sessions it never
@@ -193,7 +200,10 @@ class GameLink:
         """Remember how far the logs have been followed."""
         if self.follower and self.follower.session and (save or time.time() - self.cfg.logs.read_at > READ_NOTE_EVERY):
             self.cfg.logs.read_at = time.time()
-            self.web.app.save()
+            try:
+                self.web.app.save()
+            except OSError as exc:  # e.g. the file is busy for a moment; the next save catches up
+                log.info("Couldn't note how far the logs were read: %s", exc)
 
     def stop_logs(self) -> None:
         if self.follower:
