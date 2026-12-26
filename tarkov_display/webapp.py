@@ -12,7 +12,7 @@ from collections import deque
 from dataclasses import asdict
 from typing import List, Optional
 
-from . import (APP_NAME, __version__, advisor, cloudsync, gamelogs, keyrooms, kits, loadoutshot, playerprofile, questmap,
+from . import (APP_NAME, __version__, advisor, cloudsync, gamelogs, keyrooms, kits, loadoutshot, newquests, playerprofile, questmap,
                screenshots, secretstore, sounds, staticapi, story)
 from .app import App
 from .datasets import DATASETS, DataStore
@@ -154,6 +154,10 @@ class WebApp:
     def _on_data(self, name: str) -> None:
         if hasattr(self, "server"):
             snap = self.store.snapshot(name)
+            if name == "tasks":
+                moved = newquests.handover(snap["data"])
+                if moved and self.progress.rename(moved):
+                    self.publish("progress", self.progress.snapshot())
             self.publish("data", {"name": name, "updated": snap["updated"], "error": snap["error"]})
 
     def on_clients(self, count: int) -> None:

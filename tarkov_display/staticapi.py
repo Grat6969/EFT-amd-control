@@ -26,7 +26,7 @@ import time
 from functools import cached_property
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import keyrooms
+from . import keyrooms, newquests
 from .client import ApiError, TarkovClient
 
 log = logging.getLogger(__name__)
@@ -430,8 +430,8 @@ TASK_FIELDS = ("id", "name", "normalizedName", "experience", "wikiLink", "taskIm
 
 def tasks(client: TarkovClient) -> List[dict]:
     src = Source(client)
-    out = []
-    for t in src.task_index.values():
+
+    def convert(t: dict) -> dict:
         task = {k: t.get(k) for k in TASK_FIELDS}
         task.update(
             trader=src.trader(t.get("trader")),
@@ -448,9 +448,19 @@ def tasks(client: TarkovClient) -> List[dict]:
                         for nk in t.get("neededKeys") or [] if isinstance(nk, dict)],
             finishRewards=_rewards(t.get("finishRewards"), src),
         )
-        out.append(task)
+        return task
+
+    out = [convert(t) for t in src.task_index.values()]
     if not out:
         raise ApiError("tarkov.dev's task file has no tasks")
+    try:
+        extra = [convert(t) for t in newquests.raw_tasks(src)]
+        items = newquests.quest_items()
+        for o in (o for t in extra for o in t["objectives"] if o["id"] in items):
+            o["questItem"] = items[o["id"]]
+        out += extra
+    except Exception:  # never worth losing tarkov.dev's own list over
+        log.warning("Couldn't add the quests tarkov.dev doesn't have yet", exc_info=True)
     return out
 
 

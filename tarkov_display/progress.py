@@ -192,6 +192,24 @@ class Progress:
             json.dump(self.data, fh, indent=1)
         os.replace(tmp, self.path)
 
+    def rename(self, ids: dict) -> bool:
+        """Move what's saved under old quest and objective ids to new ones
+        (see newquests.handover). True if anything changed."""
+        with self._lock:
+            d, changed = self.data, False
+            for key in ("tasks", "pinned", "accepted", "failed"):
+                if set(d.get(key) or []) & set(ids):
+                    d[key], changed = sorted({ids.get(v, v) for v in d[key]}), True
+            for old in set(d["objectives"]) & set(ids):
+                count = d["objectives"].pop(old)
+                d["objectives"][ids[old]] = max(count, d["objectives"].get(ids[old], 0))
+                changed = True
+            if changed:
+                for key in ("pinned", "accepted", "failed"):  # as when a quest is ticked off
+                    d[key] = [t for t in d.get(key) or [] if t not in set(d["tasks"])]
+                self._save()
+            return changed
+
     def apply(self, op: dict) -> dict:
         """Change progress. ``op`` comes from the app's web page."""
         if not isinstance(op, dict):

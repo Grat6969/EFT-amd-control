@@ -324,7 +324,7 @@ def _wipes(client: TarkovClient):
 
 
 DATASETS: Dict[str, Dataset] = {d.name: d for d in [
-    Dataset("tasks", 6 * HOUR, _files_or_query(staticapi.tasks, TASKS_QUERY, "tasks"), version=2),  # 2: quest positions
+    Dataset("tasks", 6 * HOUR, _files_or_query(staticapi.tasks, TASKS_QUERY, "tasks"), version=3),  # 2: quest positions, 3: newquests
     Dataset("hideout", 6 * HOUR, _files_or_query(staticapi.hideout, HIDEOUT_QUERY, "hideoutStations")),
     Dataset("barters", 6 * HOUR, _files_or_query(staticapi.barters, BARTERS_QUERY, "barters")),
     Dataset("crafts", 6 * HOUR, _files_or_query(staticapi.crafts, CRAFTS_QUERY, "crafts")),
