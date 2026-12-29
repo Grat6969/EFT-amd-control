@@ -83,8 +83,18 @@ def test_every_new_quest_is_well_formed():
         for o in t["objectives"]:
             refs = (o.get("items") or []) + [o[k] for k in ("questItem", "markerItem", "task") if k in o] + o["maps"]
             assert all(r["id"] and r["name"] for r in refs), (q["name"], o)
+    tree = got["Cheer Up (2026)"]["objectives"][0]
+    assert tree["hideoutStation"]["name"] == "Christmas Tree" and tree["stationLevel"] == 1
     assert got["Junction Station"]["objectives"][0]["maps"][0]["name"] == "End of the Line"
     assert got["[UNTAR Control] Vanguard"]["season"] and "season" not in got["Junction Station"]
+
+
+def test_season_quests_are_not_pve_quests():
+    data = sample()
+    data = {k.replace("regular/", "pve/"): v for k, v in data.items()}
+    data["pve/traders"]["data"]["peacekeeper"] = {"id": "pk", "name": "Peacekeeper", "normalizedName": "peacekeeper", "levels": []}
+    names = {t["name"] for t in staticapi.tasks(StaticClient("pve", data=data))}
+    assert "Risk Management" in names and not any("UNTAR" in n for n in names)
 
 
 def test_event_quests_go_when_the_event_is_over():

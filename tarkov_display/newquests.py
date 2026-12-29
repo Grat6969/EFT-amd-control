@@ -88,7 +88,7 @@ QUESTS = [
         _o("mark", "Mark the Road to Customs extract with an MS2000 Marker on Shoreline", "shoreline",
            extract="Road to Customs", markerItem="MS2000 Marker"),
         _o("findQuestItem", "Locate and obtain Ragman's case marked by the GPS", "shoreline", questItem="Ragman's case",
-           requiredKeys=[["Shoreline cottage back door key"]]),
+           requiredKeys=[["Cottage back door key"]]),
         _o("giveQuestItem", "Hand over the case", questItem="Ragman's case"),
         _kill("Eliminate Scavs at the cottage village and Health Resort on Shoreline", "shoreline", 10),
     ], xp=10000, money={"Roubles": 165000}, standing=0.25, loyalty=2),
@@ -254,7 +254,7 @@ QUESTS = [
             ("Bottle of Tarkovskaya vodka", 1), ("Bottle of Dan Jackiel whiskey", 1), ("Jar of pickles", 3))
     ], xp=10000, items={"6B45 armored rig (General Purpose, EMR)": 3, "ASh-12 12.7x55 assault rifle": 1}, money={"Roubles": 165000}, event=True),
     _quest("cheer-up-2026", "Cheer Up (2026)", "prapor", [
-        _o("hideoutStation", "Build the Christmas Tree level 1 in your hideout"),
+        _o("hideoutStation", "Build the Christmas Tree level 1 in your hideout", station="Christmas Tree", stationLevel=1),
     ], ["Christmas Dinner (2026)"], 10000, money={"Roubles": 165000}, event=True),
     _quest("holiday-beyond-the-means-2026", "Holiday Beyond the Means (2026)", "skier", [
         _kill("Eliminate 10 PMC operatives while dressed as Ded Moroz or Santa (hat and beard)", None, 10, "PMC"),
@@ -356,7 +356,8 @@ def raw_tasks(src, listed: Iterable[dict], quests: Iterable[dict] = None) -> Tup
     listed = [t for t in listed if isinstance(t, dict)]
     have = {(t.get("trader"), _title(t.get("name"))) for t in listed}
     ids = {_plain(t.get("name")): t.get("id") for t in listed}
-    quests = [(q, _named(src.traders, q["trader"])) for q in current(quests)]
+    quests = [(q, _named(src.traders, q["trader"])) for q in current(quests)
+              if not (q.get("season") and src.mode == "pve")]
     new = [(q, trader) for q, trader in quests if trader and (trader, _title(q["name"])) not in have]
     by_title = {(t.get("trader"), _title(t.get("name"))): t.get("id") for t in listed}
     for q, trader in quests:
@@ -401,6 +402,9 @@ def raw_tasks(src, listed: Iterable[dict], quests: Iterable[dict] = None) -> Tup
                     raw[key] = item(o[key]) if key == "markerItem" else unknown(o[key], shortName=o[key])
             if o.get("requiredKeys"):
                 raw["requiredKeys"] = [[item(x) for x in group] for group in o["requiredKeys"]]
+            if o.get("station"):
+                raw["station"] = next((k for k, st in src.stations.items() if _plain(st.get("name")) == _plain(o["station"])), None) \
+                    or unknown(o["station"])
             if o.get("quest"):
                 raw["task"] = task(o["quest"])
             zone = _spot(src, raw["maps"][0], o) if len(raw["maps"]) == 1 else None
