@@ -205,6 +205,7 @@ def quest_states(tasks: List[dict], progress: dict, traders: Optional[List[dict]
     by_id = {t["id"]: t for t in tasks if isinstance(t, dict) and t.get("id")}
     done, level, faction = set(progress.get("tasks") or []), progress.get("player_level") or 1, progress.get("faction")
     accepted, failed = set(progress.get("accepted") or []), set(progress.get("failed") or [])
+    taken = accepted | set(progress.get("pinned") or [])
     memo: Dict[str, str] = {}
 
     def met(status: list, rid: str) -> bool:
@@ -219,8 +220,8 @@ def quest_states(tasks: List[dict], progress: dict, traders: Optional[List[dict]
         s = "available"
         if task["id"] in done:
             s = "done"
-        elif not for_faction(task, faction):
-            s = "other"
+        elif not for_faction(task, faction) or (task.get("season") and task["id"] not in taken):
+            s = "other"  # or a PvP Season quest: a normal character can't take those
         elif task["id"] in accepted:
             pass  # you've taken it in game, whatever level or trader standing it's said to need
         elif (task.get("minPlayerLevel") or 0) > level or quest_blocks(task, progress, traders):

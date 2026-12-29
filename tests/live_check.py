@@ -621,6 +621,14 @@ def main(argv=None) -> int:
                 DUMP.append(f"== tarkov.dev's own quests, {mode}: {len(src.task_index)} ==")
                 DUMP.extend(sorted(f"  QN {mode} | {(src.trader(t.get('trader')) or {}).get('name')} | {t.get('name')} | {t.get('id')}"
                                    for t in src.task_index.values()))
+                added = [t for t in (out["tasks"] if mode == "regular" else staticapi.tasks(src.client)) if t["id"] not in src.task_index]
+                DUMP.append(f"== added by RaidReady, {mode}: {len(added)} ==")
+                for t in added:
+                    refs = [r for o in t["objectives"] for r in (o.get("items") or []) + (o.get("maps") or []) + sum(o.get("requiredKeys") or [], [])]
+                    refs += [r["item"] for r in t["finishRewards"]["items"]]
+                    odd = sorted({r["name"] for r in refs if str(r["id"]).startswith("new-")})
+                    DUMP.append(f"  AD {mode} | {(t.get('trader') or {}).get('name')} | {t['name']} | {len(t['objectives'])} parts, "
+                                f"{sum(1 for o in t['objectives'] if o.get('zones'))} placed | not on tarkov.dev: {odd}")
         dump_quests(out["tasks"], out["maps"], args.dump_quests, args.map_images, staticapi.Source(client).task_index)
         return finish(rep)
     try:

@@ -1,6 +1,6 @@
 // App state, data loading and the game logic (prices, quests, needs).
 
-import { api } from "./lib.js";
+import { api, local } from "./lib.js";
 
 export const store = {
   boot: null,
@@ -294,7 +294,12 @@ export function needsFinished(r) {
   return st.includes("complete") && !st.includes("failed");
 }
 
+// PvP Season quests can't be taken on a normal character: the Season switch
+// on the Quests page (on at first) hides them everywhere in the app.
+export const seasonShown = () => local.get("quests.season", true) !== false;
+
 export function forFaction(task, faction) {
+  if (task.season && !seasonShown()) return false;
   return !task.factionName || task.factionName === "Any" || task.factionName === faction;
 }
 

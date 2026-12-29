@@ -431,7 +431,7 @@ TASK_FIELDS = ("id", "name", "normalizedName", "experience", "wikiLink", "taskIm
 def tasks(client: TarkovClient) -> List[dict]:
     src = Source(client)
 
-    def convert(t: dict) -> dict:
+    def convert(t: dict, src: Source = src) -> dict:
         task = {k: t.get(k) for k in TASK_FIELDS}
         task.update(
             trader=src.trader(t.get("trader")),
@@ -453,13 +453,21 @@ def tasks(client: TarkovClient) -> List[dict]:
     out = [convert(t) for t in src.task_index.values()]
     if not out:
         raise ApiError("tarkov.dev's task file has no tasks")
+    listed = list(src.task_index.values())
+    if src.mode == "regular":
+        try:  # PvP quests tarkov.dev only has in its PvE file
+            pve = Source(type(client)("pve"))
+            missing = newquests.only_in_pve(listed, pve.task_index.values())
+            out += [convert(t, pve) for t in missing]
+            listed += missing
+        except Exception:  # never worth losing the main list over
+            log.warning("Couldn't read tarkov.dev's PvE quests", exc_info=True)
     try:
-        extra = [convert(t) for t in newquests.raw_tasks(src)]
-        items = newquests.quest_items()
-        for o in (o for t in extra for o in t["objectives"] if o["id"] in items):
-            o["questItem"] = items[o["id"]]
+        raw, names = newquests.raw_tasks(src, listed)
+        extra = [convert(t) for t in raw]
+        newquests.finish(extra, names)
         out += extra
-    except Exception:  # never worth losing tarkov.dev's own list over
+    except Exception:
         log.warning("Couldn't add the quests tarkov.dev doesn't have yet", exc_info=True)
     return out
 

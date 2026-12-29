@@ -103,7 +103,7 @@ stored in `%APPDATA%\TarkovDisplay` and are kept.
 | **Crafts** | Hideout crafts ranked by profit per hour; filter to stations you've built |
 | **Ammo** | Damage vs penetration chart per caliber, full stats, a rough armor-class guide, prices |
 | **Ask Claude** | Saves your progress (open quests by map, keys, hideout, recent raids, flea sales, your kit and goal) to one file you drop into a Claude chat for a "what next" plan. See [Ask Claude](#ask-claude) |
-| **Quests** | All quests with objectives, rewards and prerequisites, and how and where to do each objective. Filter by available / locked / done / pinned, trader, map, Kappa or Lightkeeper. Pin quests for your next raid. Marking a quest done also marks every quest before it (with Undo) |
+| **Quests** | All quests with objectives, rewards and prerequisites, and how and where to do each objective. Filter by available / locked / done / pinned, trader, map, Kappa or Lightkeeper. Pin quests for your next raid. Marking a quest done also marks every quest before it (with Undo). Quests tarkov.dev hasn't added yet are filled in, and PvP Season ones have a **Season** switch |
 | **Story** | The 1.0 story chapters (Tour, Falling Skies, The Ticket and the seven investigations) step by step, with maps and what each step needs. Tick steps off and note your choices; it all goes into the Ask Claude export |
 | **Raid plan** | The quests you pinned, for the map you're going to: keys and items to take, what to look for, each objective's how and where with a tick box or counter, and other quests you could do on that map |
 | **Hideout** | Set each station's level; see what the next upgrade (or all of them) needs and the cost to finish |

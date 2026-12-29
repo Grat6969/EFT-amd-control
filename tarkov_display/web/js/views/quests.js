@@ -1,7 +1,7 @@
 import { itemChip, traderAvatar } from "../components.js";
 import { badge, button, empty, errorBox, ext, fmt, h, icon, loading, local, mount, searchInput, segmented, select, stat, toast, toggle } from "../lib.js";
 import { failView, neededKeysView, objectiveView, objs, taskMapIds, taskMaps, taskMapText } from "../questinfo.js";
-import { dataset, on, prerequisites, questBlocks, questContext, questState, setProgress, store } from "../store.js";
+import { dataset, on, prerequisites, questBlocks, questContext, questState, seasonShown, setProgress, store } from "../store.js";
 
 const state = {
   q: "", status: local.get("quests.status", "available"), trader: null, map: "all",
@@ -94,6 +94,8 @@ export default {
       toggle("Kappa", state.kappa, (v) => { state.kappa = v; draw(); }, "Only quests needed for the Kappa container"),
       toggle("Lightkeeper", state.lightkeeper, (v) => { state.lightkeeper = v; draw(); }),
       toggle("Pinned", state.pinned, (v) => { state.pinned = v; draw(); }, "Only quests pinned for your next raid"),
+      tasks.some((t) => t.season) ? toggle("Season", seasonShown(), (v) => { local.set("quests.season", v); draw(); },
+        "Show quests only a PvP Season character can take. Off hides them everywhere in the app") : null,
       h("a.btn.ghost.small", { href: "#/raid" }, icon("raid", 15), h("span", "Raid plan")));
     const traderChips = h("div.filters");
     const redrawFilters = () => {
@@ -142,6 +144,8 @@ function questCard(t, ctx) {
           t.kappaRequired ? badge("Kappa", "accent") : null,
           t.lightkeeperRequired ? badge("Lightkeeper", "info") : null,
           t.factionName && t.factionName !== "Any" ? badge(t.factionName, "muted") : null,
+          t.season ? badge("PvP Season", "info", "Only a PvP Season character can take this quest") : null,
+          t.event ? badge("Event", "warn", "Only here while the winter event is on") : null,
           where.maps.length > 1 ? badge(`${where.maps.length} maps`, "warn", `Objectives on ${taskMapText(t)}`) : null,
           !done && ctx.failed.has(t.id) ? badge("Failed: restart it", "bad", "The game's logs say you failed this quest") : null,
           !done && !ctx.failed.has(t.id) && ctx.accepted.has(t.id) ? badge("Accepted", "good", "The game's logs say you've taken this quest") : null),
