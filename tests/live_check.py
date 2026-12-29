@@ -600,6 +600,7 @@ def main(argv=None) -> int:
     parser.add_argument("--dump-spots", action="store_true", help="with --only-quest-maps: print where quest parts are done, compressed")
     parser.add_argument("--dump-maps", default="", help="comma-separated maps to dump (default: all)")
     parser.add_argument("--dump-keys", default="", help="comma-separated maps whose key loot to print (PvP)")
+    parser.add_argument("--dump-names", action="store_true", help="print the name of every quest tarkov.dev has")
     parser.add_argument("--dump-quests", default="", help="comma-separated quest names (or parts) to print, PvP")
     args = parser.parse_args(argv)
     DUMP_MAPS.update(m for m in args.dump_maps.split(",") if m)
@@ -614,6 +615,12 @@ def main(argv=None) -> int:
         check_quest_maps(rep, "regular", out, args.map_images, dump=args.dump_quest_maps)
         check_spots(rep, "regular", out["tasks"], out["maps"], dump=args.dump_spots)
         check_key_loot(rep, "regular", out["maps"], args.dump_keys)
+        if args.dump_names:
+            for mode in ("regular", "pve"):
+                src = staticapi.Source(TarkovClient(game_mode=mode, timeout=120))
+                DUMP.append(f"== tarkov.dev's own quests, {mode}: {len(src.task_index)} ==")
+                DUMP.extend(sorted(f"  QN {mode} | {(src.trader(t.get('trader')) or {}).get('name')} | {t.get('name')} | {t.get('id')}"
+                                   for t in src.task_index.values()))
         dump_quests(out["tasks"], out["maps"], args.dump_quests, args.map_images, staticapi.Source(client).task_index)
         return finish(rep)
     try:
